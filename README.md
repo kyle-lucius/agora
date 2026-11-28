@@ -14,10 +14,14 @@ packages. The chat protocol version is tracked separately.
 Use Node.js 22.12+ and Go 1.26+. Run `npm ci` and `npm run build`. The build
 type-checks React, compiles the Noise/identity module to WebAssembly, and
 stages the generated HTML, bundles and crypto runtime in the repository root.
+The build also bundles the Noto Sans web fonts and their OFL licenses under
+`web-assets/`. Font requests stay on the same origin as the app.
 Commit the staged site files along with the source when publishing through the
 existing GitHub Pages branch/root configuration for `/agora/`.
 
 - `/agora/` verifies the Host's eight-character fingerprint code before login.
+  Enter an IP address with an optional port. Both the web client and Host default
+  to port `6766`. Put IPv6 addresses in brackets when supplying a port.
 - `/agora/#/app` is the chat workspace. Refreshing returns to login.
 - `/agora/host/` offers downloads named `agora-host-<version>-<platform>-amd64` (with `.exe` on Windows) and launch instructions.
 
@@ -38,5 +42,6 @@ The passcode is encoded as UTF-8 without normalization. Changing either
 input changes the identity. Public identifiers can expose weak passcodes to
 offline guessing, so use a dedicated, long passcode.
 
-Credentials, conversation state and messages are kept in page memory.
+Credentials are remembered for reconnects within the current page and cleared on
+leaving or refreshing it. Conversation state and messages are kept in page memory.
 The independent security review is still pending.

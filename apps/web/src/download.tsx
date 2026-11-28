@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { agoraVersion, Brand, home } from './brand';
 import { LanguageSelect, useLanguage } from './language';
+import { defaultHostPort } from './protocol';
 import './style.css';
 
 const downloads = [
@@ -59,7 +60,7 @@ function Downloads() {
       </div>
       <section className="instructions">
         <h2>{t('startHost')}</h2>
-        <p>{t('startInstructions')}</p>
+        <p>{t('startInstructions', { port: defaultHostPort })}</p>
         <div className="download-grid launch-grid">
           <div className="launch-platform">
             <h3>Windows</h3>
@@ -73,7 +74,7 @@ function Downloads() {
           </div>
         </div>
         <div className="launch-notes">
-          <p>{t('customListen', { option: '--listen 0.0.0.0:8081' })}</p>
+          <p>{t('customListen', { option: '--listen 0.0.0.0:9000' })}</p>
           <p>{t('inviteInstructions')}</p>
           <p>{t('keepHostOpen')}</p>
         </div>

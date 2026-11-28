@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Brand, home } from './brand';
 import { Connection, warmCrypto } from './connection';
-import { addressForHost, draftFits, hostErrorKey, normalizeFingerprint, utf8, validateIdentity,
+import { addressForHost, defaultHostPort, draftFits, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, utf8, validateIdentity,
   type Channel, type HostEvent, type Message, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { errorKey, type MessageKey } from './locales';
@@ -45,8 +45,6 @@ function App() {
     setDialog(null);
     setBusy(false);
     setChallenge('');
-    setPasscode('');
-    setName('');
     setPhase('address');
     setError(message);
     goToChat(false);
@@ -59,7 +57,11 @@ function App() {
     }
     window.addEventListener('hashchange', clearOnNavigation);
     window.addEventListener('pagehide', clearSession);
-    function clearSession() { disconnect(); }
+    function clearSession() {
+      setPasscode('');
+      setName('');
+      disconnect();
+    }
     return () => {
       connection.current?.close();
       window.removeEventListener('hashchange', clearOnNavigation);
@@ -148,7 +150,6 @@ function App() {
       const username = validateIdentity(name, passcode);
       setPhase('authenticating');
       setError('');
-      setPasscode('');
       // Let the busy state render before running the memory-hard derivation.
       setTimeout(() => {
         if (connection.current !== session) return;
@@ -230,7 +231,17 @@ function App() {
           <p>{t(phase === 'identity' ? 'verified' : phase === 'takeover' ? 'takeoverIntro' : 'connectIntro')}</p>
         </div>
         {phase === 'address' && <form onSubmit={connect} autoComplete="off">
-          <label>{t('hostAddress')}<input value={address} onChange={e => setAddress(e.target.value)} placeholder="ws://192.168.1.20:8080/chat" required spellCheck={false} /></label>
+          <label>{t('hostAddress')}
+            <input value={address} onChange={e => setAddress(e.target.value)} onPaste={event => {
+              const copied = hostAddressFromPaste(event.clipboardData.getData('text'));
+              if (copied) {
+                event.preventDefault();
+                setAddress(copied);
+              }
+            }} placeholder={`192.168.1.20:${defaultHostPort}`}
+              aria-describedby="host-address-hint" required spellCheck={false} />
+            <small id="host-address-hint">{t('hostPortHint', { port: defaultHostPort })}</small>
+          </label>
           <label>{t('hostFingerprint')}
             <FingerprintInput value={fingerprint} change={setFingerprint}
               invalid={error === 'invalidFingerprint'} reject={() => setError('invalidFingerprint')} />
@@ -267,7 +278,7 @@ function App() {
 
   return <div className="workspace">
     <aside className="sidebar">
-      <header><Brand /><div className="header-actions">
+      <header><Brand linked={false} /><div className="header-actions">
         <button className="icon-button" aria-label={t('createChannel')} title={t('createChannel')} disabled={busy} onClick={() => { setError(''); setDialog({ kind: 'create' }); }}>＋</button>
       </div></header>
       <nav aria-label={t('channels')}>
@@ -291,7 +302,7 @@ function App() {
           <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>
         </button>)}
       </nav>
-      <div className="account"><span className="avatar personal">{self?.name.slice(0, 1)}</span><span className="channel-label"><strong>{self?.name}</strong><small>{self?.word}</small></span>
+      <div className="account"><span className="avatar personal">{self?.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
         <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')} onClick={() => disconnect()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5" />
@@ -306,8 +317,8 @@ function App() {
       <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite">
         <div className="chat-notice">{t('history')}</div>
         {messages.map((message, index) => <article className={`bubble ${message.sender.id === online.self ? 'own' : ''}`} key={index}>
-          <div className="sender">{message.sender.name} <small>{message.sender.word}</small></div>
-          <p>{message.text}</p><time dateTime={message.time}>{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time>
+          <div className="sender"><span className="copyable">{message.sender.name}</span>{' '}<small className="copyable">{message.sender.word}</small></div>
+          <p className="copyable">{message.text}</p><time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
         </article>)}
       </div>
       {error && !dialog && <div className="chat-error error" role="alert">{t(error)}</div>}
@@ -324,7 +335,7 @@ function App() {
     {dialog && <Modal close={closeDialog}>
       {dialog.kind === 'members' ? <>
         <h2 id="chat-dialog-title">{t('onlineMembers')}</h2>
-        <ul className="members">{online.members.map(member => <li key={member.id}><span className="avatar personal">{member.name.slice(0, 1)}</span><span className="channel-label"><strong>{member.name}</strong><small>{member.word}{member.id === online.self ? ' · ' + t('you') : ''}</small></span></li>)}</ul>
+        <ul className="members">{online.members.map(member => <li key={member.id}><span className="avatar personal">{member.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{member.name}</span></strong><small><span className="copyable">{member.word}</span>{member.id === online.self ? ' · ' + t('you') : ''}</small></span></li>)}</ul>
       </> : <>
         {dialog.kind === 'create' ? <div className="dialog-heading">
           <h2 id="chat-dialog-title">{t('createChannel')}</h2>

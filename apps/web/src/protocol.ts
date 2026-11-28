@@ -1,4 +1,4 @@
-import { UIError, type MessageKey } from './locales';
+import { UIError, type MessageKey } from './locales.ts';
 
 export type Member = { id: string; name: string; word: string };
 export type Channel = { id: string; name: string; description?: string; locked: boolean; count: number };
@@ -7,17 +7,30 @@ export type Message = { type: 'message'; channel: string; sender: Member; text: 
 export type HostEvent = State | Message | { type: 'error'; code: string; challenge?: string };
 
 export const utf8 = new TextEncoder();
+export const defaultHostPort = 6766;
 
 export function addressForHost(value: string) {
-  let address: URL;
-  try { address = new URL(value.trim()); }
+  const input = value.trim();
+  const ipv4 = /^((?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3})(?::(\d{1,5}))?$/.exec(input);
+  const ipv6 = /^(\[[\da-f:.]+\])(?::(\d{1,5}))?$/i.exec(input);
+  // Bare IPv6 addresses use the default port. Brackets disambiguate a custom port.
+  const bareIPv6 = !ipv4 && !ipv6 && /^[\da-f:.]+$/i.test(input) && input.includes(':') && input.indexOf(':') !== input.lastIndexOf(':');
+  const host = ipv4?.[1] ?? ipv6?.[1] ?? (bareIPv6 ? `[${input}]` : '');
+  const port = Number(ipv4?.[2] ?? ipv6?.[2] ?? defaultHostPort);
+  if (!host || port < 1 || port > 65535) throw new UIError('invalidAddress');
+  try { return new URL(`ws://${host}:${port}/chat`).href; }
   catch { throw new UIError('invalidAddress'); }
-  if (!['ws:', 'wss:'].includes(address.protocol) || address.username || address.password ||
-      address.search || address.href.includes('#') || !['/', '/chat'].includes(address.pathname)) {
-    throw new UIError('invalidAddress');
+}
+
+export function hostAddressFromPaste(value: string) {
+  const copied = /^ws:\/\/([^/?#]+)\/chat$/i.exec(value.trim())?.[1];
+  if (!copied) return undefined;
+  try {
+    addressForHost(copied);
+    return copied;
+  } catch {
+    return undefined;
   }
-  address.pathname = '/chat';
-  return address.href;
 }
 
 export function normalizeFingerprint(value: string) {
