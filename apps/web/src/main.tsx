@@ -32,7 +32,6 @@ function App() {
   const [draft, setDraft] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showChat, setShowChat] = useState(true);
   const stream = useRef<HTMLDivElement>(null);
 
   function disconnect(message: MessageKey | '' = '') {
@@ -70,7 +69,7 @@ function App() {
 
   useEffect(() => {
     if (stream.current) stream.current.scrollTop = stream.current.scrollHeight;
-  }, [messages, online?.channel, showChat]);
+  }, [messages, online?.channel]);
 
   function onEvent(event: HostEvent) {
     if (event.type === 'state') {
@@ -91,7 +90,6 @@ function App() {
         setError('');
         setDraft('');
         setMessages([]);
-        setShowChat(true);
       }
       return;
     }
@@ -189,11 +187,7 @@ function App() {
   }
 
   function choose(channel: Channel) {
-    if (channel.id === online?.channel) {
-      setShowChat(true);
-      return;
-    }
-    if (pending.current) return;
+    if (channel.id === online?.channel || pending.current) return;
     setError('');
     if (channel.locked) setDialog({ kind: 'join', channel });
     else send({ type: 'join', channel: channel.id }, true);
@@ -237,7 +231,11 @@ function App() {
         </div>
         {phase === 'address' && <form onSubmit={connect} autoComplete="off">
           <label>{t('hostAddress')}<input value={address} onChange={e => setAddress(e.target.value)} placeholder="ws://192.168.1.20:8080/chat" required spellCheck={false} /></label>
-          <label>{t('hostFingerprint')}<textarea rows={2} value={fingerprint} onChange={e => setFingerprint(e.target.value)} placeholder={t('fingerprintHint')} required spellCheck={false} /></label>
+          <label>{t('hostFingerprint')}
+            <FingerprintInput value={fingerprint} change={setFingerprint}
+              invalid={error === 'invalidFingerprint'} reject={() => setError('invalidFingerprint')} />
+            <small id="fingerprint-hint">{t('fingerprintHint')}</small>
+          </label>
           <button className="primary" disabled={!cryptoReady}>{t('connectHost')}</button>
           {!cryptoReady && (error ? <button type="button" className="quiet" onClick={loadEngine}>{t('reloadCrypto')}</button> :
             <span className="muted" role="status">{t('loadingCrypto')}</span>)}
@@ -261,11 +259,16 @@ function App() {
   const active = online.channels.find(channel => channel.id === online.channel);
   const channelTitle = (channel: Channel) => channel.id === 'lobby' ? t('lobby') : channel.name;
   const self = online.members.find(member => member.id === online.self);
-  return <div className={`workspace ${showChat ? 'view-chat' : 'view-list'}`}>
+  function closeDialog() {
+    if (pending.current) return;
+    setError('');
+    setDialog(null);
+  }
+
+  return <div className="workspace">
     <aside className="sidebar">
       <header><Brand /><div className="header-actions">
         <button className="icon-button" aria-label={t('createChannel')} title={t('createChannel')} disabled={busy} onClick={() => { setError(''); setDialog({ kind: 'create' }); }}>＋</button>
-        <div className="list-language"><LanguageSelect locale={locale} change={setLocale} /></div>
       </div></header>
       <nav aria-label={t('channels')}>
         <p className="list-title">{t('channels')}</p>
@@ -297,7 +300,6 @@ function App() {
     </aside>
     <main className="conversation">
       <header className="chat-header">
-        <button className="quiet back" onClick={() => setShowChat(false)}>{t('channels')}</button>
         <div className="channel-label"><strong>{active && channelTitle(active)}</strong><button className="member-link" onClick={() => { setError(''); setDialog({ kind: 'members' }); }}>{t('online', { count: online.members.length })}</button></div>
         <div className="header-actions chat-actions"><span className="connected">{t('encrypted')}</span><LanguageSelect locale={locale} change={setLocale} /></div>
       </header>
@@ -319,12 +321,19 @@ function App() {
       </form>
       {!draftFits(draft) && <small className="chat-error error" role="status">{t('messageTooLong')}</small>}
     </main>
-    {dialog && <Modal close={() => { if (!pending.current) { setError(''); setDialog(null); } }}>
+    {dialog && <Modal close={closeDialog}>
       {dialog.kind === 'members' ? <>
         <h2 id="chat-dialog-title">{t('onlineMembers')}</h2>
         <ul className="members">{online.members.map(member => <li key={member.id}><span className="avatar personal">{member.name.slice(0, 1)}</span><span className="channel-label"><strong>{member.name}</strong><small>{member.word}{member.id === online.self ? ' · ' + t('you') : ''}</small></span></li>)}</ul>
       </> : <>
-        <h2 id="chat-dialog-title">{dialog.kind === 'create' ? t('createChannel') : t('joinNamed', { name: channelTitle(dialog.channel) })}</h2>
+        {dialog.kind === 'create' ? <div className="dialog-heading">
+          <h2 id="chat-dialog-title">{t('createChannel')}</h2>
+          <button type="button" className="dialog-close" aria-label={t('close')} title={t('close')} disabled={busy} onClick={closeDialog}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div> : <h2 id="chat-dialog-title">{t('joinNamed', { name: channelTitle(dialog.channel) })}</h2>}
         <form onSubmit={submitChannel} autoComplete="off">
           {dialog.kind === 'create' && <label>{t('channelName')}<input name="name" required autoFocus disabled={busy} /></label>}
           {dialog.kind === 'create' && <label>{t('channelDescription')}<input name="description" disabled={busy} /></label>}
@@ -334,9 +343,45 @@ function App() {
           <button className="primary" disabled={busy}>{t(dialog.kind === 'create' ? 'createAndJoin' : 'joinChannel')}</button>
         </form>
       </>}
-      <button className="quiet" disabled={busy} onClick={() => { setError(''); setDialog(null); }}>{t('close')}</button>
+      {dialog.kind !== 'create' && <button className="quiet" disabled={busy} onClick={closeDialog}>{t('close')}</button>}
     </Modal>}
   </div>;
+}
+
+function FingerprintInput({ value, change, invalid, reject }: {
+  value: string; change(value: string): void; invalid: boolean; reject(): void;
+}) {
+  const [selection, setSelection] = useState({ start: value.length, end: value.length });
+  const updateSelection = (input: HTMLInputElement) => {
+    setSelection({ start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 });
+  };
+  return <span className="fingerprint-field">
+    <span className="fingerprint-slots" aria-hidden="true">
+      {Array.from({ length: 8 }, (_, position) => <span key={position} className="fingerprint-slot"
+        data-active={position === Math.min(selection.start, 7)}
+        data-selected={position >= selection.start && position < selection.end}>
+        {value[position]?.toUpperCase()}
+      </span>)}
+      <span className="fingerprint-dash">-</span>
+    </span>
+    <input value={value} aria-describedby="fingerprint-hint" aria-invalid={invalid} required
+      autoCapitalize="characters" autoComplete="off" spellCheck={false}
+      onSelect={event => updateSelection(event.currentTarget)}
+      onChange={event => {
+        const input = event.currentTarget;
+        const characters = input.value.replace(/[\s-]/g, '');
+        if (characters.length > 8) {
+          // Reject an overlong code instead of accepting its first eight characters.
+          change('');
+          reject();
+          setSelection({ start: 0, end: 0 });
+          return;
+        }
+        const start = input.value.slice(0, input.selectionStart ?? 0).replace(/[\s-]/g, '').length;
+        change(characters);
+        setSelection({ start, end: start });
+      }} />
+  </span>;
 }
 
 function Modal({ children, close }: { children: React.ReactNode; close(): void }) {

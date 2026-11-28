@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 const utf8 = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async t => {
   await import('../apps/web/public/crypto/wasm_exec.js');
@@ -23,7 +24,7 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
     };
   }
 
-  const binary = process.env.AGORA_HOST_BINARY ?? './downloads/agora-host-linux-amd64';
+  const binary = process.env.AGORA_HOST_BINARY ?? `./downloads/agora-host-${version}-linux-amd64`;
   const host = spawn(binary, ['--listen', '127.0.0.1:0']);
   const signal = AbortSignal.timeout(15_000);
   const exited = once(host, 'exit');
@@ -35,10 +36,12 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
   let address, fingerprint;
   for await (const line of lines) {
     address ??= /^(?:Encrypted chat|Local only): (ws:\/\/.*\/chat)$/.exec(line)?.[1];
-    fingerprint ??= /^Host fingerprint: (.*)$/.exec(line)?.[1].replaceAll('-', '').toLowerCase();
+    fingerprint ??= /^Host fingerprint: (.*)$/.exec(line)?.[1];
     if (address && fingerprint) break;
   }
   assert.ok(address && fingerprint, 'Host must print its address and fingerprint');
+  assert.match(fingerprint, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  const pin = fingerprint.replaceAll('-', '');
 
   async function connect(name, rejectWrongPin = false) {
     const crypto = await engine();
@@ -53,8 +56,9 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
       return queue.shift();
     }
     const key = await frame();
-    if (rejectWrongPin) assert.throws(() => crypto('start', key, '0'.repeat(64)), /fingerprint_mismatch/);
-    socket.send(crypto('start', key, fingerprint));
+    const wrongPin = (pin[0] === '2' ? '3' : '2') + pin.slice(1);
+    if (rejectWrongPin) assert.throws(() => crypto('start', key, wrongPin), /fingerprint_mismatch/);
+    socket.send(crypto('start', key, pin));
     crypto('finish', await frame());
     crypto('derive', name, utf8.encode('local test passcode only'));
     const send = value => socket.send(crypto('encrypt', utf8.encode(JSON.stringify(value))));

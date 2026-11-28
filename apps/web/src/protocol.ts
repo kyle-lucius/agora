@@ -21,9 +21,9 @@ export function addressForHost(value: string) {
 }
 
 export function normalizeFingerprint(value: string) {
-  const fingerprint = value.replace(/[\s-]/g, '').toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new UIError('invalidFingerprint');
-  return fingerprint;
+  const fingerprint = value.replace(/[\s-]/g, '');
+  if (!/^[2-9A-HJ-NP-Z]{8}$/i.test(fingerprint)) throw new UIError('invalidFingerprint');
+  return fingerprint.toUpperCase();
 }
 
 export function validateIdentity(name: string, passcode: string) {

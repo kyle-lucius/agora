@@ -3,8 +3,8 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"syscall/js"
@@ -12,6 +12,8 @@ import (
 	"github.com/flynn/noise"
 	"golang.org/x/crypto/argon2"
 )
+
+const fingerprintAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 type client struct {
 	handshake     *noise.HandshakeState
@@ -56,7 +58,7 @@ func (c *client) operate(args []js.Value) (any, error) {
 	case "start":
 		key := fromJS(args[1])
 		digest := sha256.Sum256(key)
-		if len(key) != 32 || hex.EncodeToString(digest[:]) != args[2].String() {
+		if len(key) != 32 || base32.NewEncoding(fingerprintAlphabet).EncodeToString(digest[:5]) != args[2].String() {
 			return nil, errors.New("fingerprint_mismatch")
 		}
 		handshake, err := noise.NewHandshakeState(noise.Config{

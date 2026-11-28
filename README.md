@@ -6,15 +6,20 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
+Agora uses `MAJ.MIN.PAT` release versions. The current version is `0.1.0`.
+The web UI reads its version from `package.json` at build time. Keep the
+web version and the Host version in sync when refreshing the download
+packages. The chat protocol version is tracked separately.
+
 Use Node.js 22.12+ and Go 1.26+. Run `npm ci` and `npm run build`. The build
 type-checks React, compiles the Noise/identity module to WebAssembly, and
 stages the generated HTML, bundles and crypto runtime in the repository root.
 Commit the staged site files along with the source when publishing through the
 existing GitHub Pages branch/root configuration for `/agora/`.
 
-- `/agora/` connects to a Host and verifies its full fingerprint before login.
+- `/agora/` verifies the Host's eight-character fingerprint code before login.
 - `/agora/#/app` is the chat workspace. Refreshing returns to login.
-- `/agora/host/` offers the downloads and launch instructions.
+- `/agora/host/` offers downloads named `agora-host-<version>-<platform>-amd64` (with `.exe` on Windows) and launch instructions.
 
 Run `npm run dev` for development, or `npm run preview` after building to
 preview the complete output, including downloads. To accept the development origin, launch
