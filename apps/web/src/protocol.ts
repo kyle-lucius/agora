@@ -2,10 +2,17 @@ import { UIError, type MessageKey } from './locales.ts';
 
 export type Member = { id: string; name: string; word: string };
 export type Channel = { id: string; name: string; description?: string; locked: boolean; count: number; owner?: string };
-export type State = { type: 'state'; protocol: number; self: string; channel: string; channels: Channel[]; members: Member[]; request_id?: number };
+export type State = {
+  type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
+  members: Member[]; request_id?: number; notices?: ChannelNotice[];
+};
 export type Message = { type: 'message'; channel: string; sender: Member; text: string; time: string };
 export type Discovery = { type: 'discovery'; channels?: Channel[]; request_id: number };
 export type Bans = { type: 'bans'; channel: string; bans?: Member[]; request_id: number };
+export type ChannelNotice = {
+  channel: string; name: string;
+  code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed';
+};
 export type HostEvent = State | Message | Discovery | Bans | {
   type: 'error'; code: string; protocol?: number; challenge?: string; request_id?: number;
 };

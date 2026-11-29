@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { languages, translate, type Locale, type MessageKey } from './locales';
 
 const storageKey = 'agora-language';
@@ -25,11 +25,39 @@ export function useLanguage(page: 'joinChat' | 'downloadHost') {
 }
 
 export function LanguageSelect({ locale, change }: { locale: Locale; change(locale: Locale): void }) {
-  return <select className="language-select" aria-label={translate(locale, 'language')} value={locale}
-    onChange={event => {
-      const selected = languages.find(({ id }) => id === event.currentTarget.value);
-      if (selected) change(selected.id);
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const label = translate(locale, 'language');
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  return <div className="language-picker"
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={event => {
+      if (open && event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      }
     }}>
-    {languages.map(({ id, flag, label }) => <option key={id} value={id} lang={id}>{flag} {label}</option>)}
-  </select>;
+    <button ref={trigger} type="button" className="square-action language-trigger"
+      aria-label={label} title={label} aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <ellipse cx="12" cy="12" rx="4" ry="9" />
+        <path d="M3 12h18" />
+      </svg>
+    </button>
+    <div id={menuId} className="language-options" role="group" aria-label={label} hidden={!open}>
+      {languages.map(({ id, flag, label }) => <button key={id} type="button" lang={id} aria-pressed={locale === id}
+        onClick={() => { change(id); close(); }}>
+        <span aria-hidden="true">{flag}</span>{label}
+      </button>)}
+    </div>
+  </div>;
 }

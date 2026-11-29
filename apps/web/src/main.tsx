@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { createRoot } from 'react-dom/client';
 import { Brand, home } from './brand';
 import { Connection, warmCrypto } from './connection';
-import { ChannelDialog, ChannelLabel, channelTitle, type Dialog } from './channels';
+import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, draftFits, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
-  type Bans, type ChannelRequest, type Discovery, type HostEvent, type Message, type State } from './protocol';
+  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { errorKey, type MessageKey } from './locales';
 import './style.css';
@@ -34,6 +34,7 @@ function App() {
   const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, Message[]>());
   const [draft, setDraft] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [notices, setNotices] = useState<ChannelNotice[]>([]);
   const [busy, setBusy] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const [resizing, setResizing] = useState(false);
@@ -50,6 +51,7 @@ function App() {
     setMessagesByChannel(new Map());
     setDraft('');
     setDialog(null);
+    setNotices([]);
     setBusy(false);
     drag.current = null;
     setResizing(false);
@@ -99,6 +101,8 @@ function App() {
       const previous = current.current;
       current.current = event;
       setOnline(event);
+      const notices = event.notices;
+      if (notices?.length) setNotices(queued => [...queued, ...notices]);
       if (!previous) {
         connection.current?.forgetIdentity();
         setChallenge('');
@@ -300,7 +304,8 @@ function App() {
         </button>)}
       </nav>
       <div className="account"><span className="avatar personal">{self?.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
-        <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')} onClick={() => disconnect()}>
+        <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')}
+          disabled={busy} onClick={() => showDialog({ kind: 'disconnect' })}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5" />
           </svg>
@@ -337,7 +342,7 @@ function App() {
           {ownsActive && <button className="quiet" disabled={busy} onClick={() => showDialog({ kind: 'settings', channelId: online.channel })}>{t('manageChannel')}</button>}
           {active && active.id !== 'lobby' && <button className="quiet danger-text" disabled={busy}
             onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>{t('leaveChannel')}</button>}
-          <span className="connected">{t('encrypted')}</span><LanguageSelect locale={locale} change={setLocale} />
+          <LanguageSelect locale={locale} change={setLocale} />
         </div>
       </header>
       <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite">
@@ -360,10 +365,12 @@ function App() {
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans}
+      disconnect={() => disconnect()}
       submit={(input, complete = () => setDialog(null)) => request(input, event => {
         if ('channelId' in dialog && event.type === 'state' && dialog.channelId !== event.channel) setDialog(null);
         else complete();
       })} />}
+    {!busy && notices.length > 0 && <ChannelNoticeDialog notices={notices} t={t} close={() => setNotices([])} />}
   </div>;
 }
 

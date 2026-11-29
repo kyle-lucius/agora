@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { utf8, type Channel, type ChannelRequest, type Member, type State } from './protocol';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { utf8, type Channel, type ChannelNotice, type ChannelRequest, type Member, type State } from './protocol';
 import type { MessageKey } from './locales';
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 type Moderation = 'kick' | 'ban' | 'unban';
 
 export type Dialog =
-  | { kind: 'add' | 'create' }
+  | { kind: 'add' | 'create' | 'disconnect' }
   | { kind: 'discover'; includePrivate: boolean; channels: Channel[] }
   | { kind: 'subscribe'; channel: Channel; includePrivate: boolean }
   | { kind: 'members' | 'settings' | 'leave'; channelId: string }
@@ -36,12 +36,13 @@ export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate })
   </>;
 }
 
-export function ChannelDialog({ dialog, online, active, t, busy, error, show, discover, listBans, submit }: {
+export function ChannelDialog({ dialog, online, active, t, busy, error, show, discover, listBans, submit, disconnect }: {
   dialog: Dialog; online: State; active: Channel | undefined; t: Translate; busy: boolean; error: MessageKey | '';
   show(dialog: Dialog | null): void;
   discover(includePrivate: boolean): void;
   listBans(channelId: string): void;
   submit(input: ChannelRequest, complete?: () => void): boolean;
+  disconnect(): void;
 }) {
   const [formError, setFormError] = useState<MessageKey | ''>('');
   const [passwordMode, setPasswordMode] = useState('keep');
@@ -79,34 +80,41 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
     });
   }
 
+  function close() {
+    if (busy) return;
+    if (dialog.kind === 'create' || dialog.kind === 'discover') show({ kind: 'add' });
+    else if (dialog.kind === 'subscribe') discover(dialog.includePrivate);
+    else show(null);
+  }
+
   let title: string;
   let content: ReactNode;
   switch (dialog.kind) {
     case 'add':
       title = t('addChannel');
-      content = <div className="dialog-stack">
+      content = <div className="dialog-stack add-channel-actions">
         <button className="primary" onClick={() => show({ kind: 'create' })}>{t('createChannel')}</button>
-        <button className="quiet" onClick={() => discover(false)}>{t('browseChannels')}</button>
+        <button className="quiet" onClick={() => discover(false)}>{t('discoverChannels')}</button>
       </div>;
       break;
     case 'discover': {
-      title = t('browseChannels');
+      title = t('discoverChannels');
       const channels = dialog.channels.filter(channel => !online.channels.some(joined => joined.id === channel.id));
       content = <div className="dialog-stack">
         <div className="channel-tools">
           <label className="check-option"><input type="checkbox" checked={dialog.includePrivate} disabled={busy}
             onChange={event => discover(event.currentTarget.checked)} />{t('showPrivateChannels')}</label>
-          <button className="quiet" disabled={busy} onClick={() => discover(dialog.includePrivate)}>{t('refreshChannels')}</button>
+          <ChannelAction icon="refresh" label={t('refreshChannels')} disabled={busy} onClick={() => discover(dialog.includePrivate)} />
         </div>
         {busy && channels.length === 0 && <p className="muted" role="status">{t('loadingChannels')}</p>}
         {!busy && channels.length === 0 && !error && <p className="muted">{t('noChannelsFound')}</p>}
         <ul className="discovery-list">{channels.map(channel => <li key={channel.id}>
           <ChannelLabel channel={channel} t={t} />
-          <button className="quiet" disabled={busy} aria-label={t('subscribeNamed', { name: channel.name })}
+          <ChannelAction icon="subscribe" label={t('subscribeNamed', { name: channel.name })} disabled={busy}
             onClick={() => {
               if (channel.locked) show({ kind: 'subscribe', channel, includePrivate: dialog.includePrivate });
               else submit({ type: 'subscribe', channel: channel.id });
-            }}>{t('subscribeChannel')}</button>
+            }} />
         </li>)}</ul>
       </div>;
       break;
@@ -115,8 +123,10 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
       title = t('subscribeNamed', { name: dialog.channel.name });
       content = <form onSubmit={save} autoComplete="off">
         <label>{t('channelPassword')}<input name="password" type="password" autoFocus required disabled={busy} /></label>
-        <button className="primary" disabled={busy}>{t('subscribeChannel')}</button>
-        <button type="button" className="quiet" disabled={busy} onClick={() => discover(dialog.includePrivate)}>{t('browseChannels')}</button>
+        <div className="channel-tools">
+          <button type="button" className="quiet" disabled={busy} onClick={() => discover(dialog.includePrivate)}>{t('discoverChannels')}</button>
+          <ChannelAction icon="subscribe" label={t('subscribeChannel')} type="submit" primary disabled={busy} />
+        </div>
       </form>;
       break;
     case 'create':
@@ -136,9 +146,12 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
         {(!editing || passwordMode === 'replace') && <label>{t(editing ? 'newChannelPassword' : 'optionalPassword')}
           <input name="password" type="password" required={editing} disabled={busy} />
         </label>}
-        {editing && passwordMode !== 'keep' && <label className="check-option">
-          <input type="checkbox" name="reset" disabled={busy} />{t('resetMembers')}
-        </label>}
+        {editing && passwordMode !== 'keep' && <>
+          <label className="check-option">
+            <input type="checkbox" name="reset" aria-describedby="reset-members-hint" disabled={busy} />{t('resetMembers')}
+          </label>
+          <small id="reset-members-hint">{t('resetMembersHint')}</small>
+        </>}
         {!editing && <small>{t('passwordVisibility')}</small>}
         <button className="primary" disabled={busy}>{t(editing ? 'saveChannel' : 'createAndJoin')}</button>
         {dialog.kind === 'settings' && <button type="button" className="quiet" disabled={busy}
@@ -151,8 +164,10 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
       content = <ul className="members">{online.members.map(member => <li key={member.id}>
         <MemberLabel member={member} t={t} own={member.id === online.self} owner={member.id === active?.owner} />
         {owner && member.id !== online.self && <div className="member-actions">
-          <button className="quiet" disabled={busy} onClick={() => show({ kind: 'moderate', channelId: dialog.channelId, action: 'kick', member })}>{t('kickMember')}</button>
-          <button className="quiet danger-text" disabled={busy} onClick={() => show({ kind: 'moderate', channelId: dialog.channelId, action: 'ban', member })}>{t('banMember')}</button>
+          <ChannelAction icon="kick" label={t('kickMember')} disabled={busy}
+            onClick={() => show({ kind: 'moderate', channelId: dialog.channelId, action: 'kick', member })} />
+          <ChannelAction icon="ban" label={t('banMember')} disabled={busy}
+            onClick={() => show({ kind: 'moderate', channelId: dialog.channelId, action: 'ban', member })} />
         </div>}
       </li>)}</ul>;
       break;
@@ -174,14 +189,22 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
       title = t(labels[dialog.action]);
       content = <div className="dialog-stack">
         <p className="channel-prompt">{t(prompts[dialog.action], { name: dialog.member.name })}</p>
+        {dialog.action !== 'unban' && active?.count === 2 && <small>{t('moderationClosesChannel')}</small>}
         <button className={dialog.action === 'unban' ? 'primary' : 'primary danger'} disabled={busy}
           onClick={() => submit({ type: dialog.action, channel: dialog.channelId, target: dialog.member.id }, () => {
             if (dialog.action === 'unban') listBans(dialog.channelId);
             else show({ kind: 'members', channelId: dialog.channelId });
-          })}>{title}</button>
+          })}>{t('confirmAction')}</button>
       </div>;
       break;
     }
+    case 'disconnect':
+      title = t('disconnect');
+      content = <div className="dialog-stack">
+        <p>{t('confirmDisconnect')}</p>
+        <button className="primary danger" onClick={disconnect}>{t('disconnect')}</button>
+      </div>;
+      break;
     case 'leave':
       title = t('leaveChannel');
       content = <div className="dialog-stack">
@@ -191,10 +214,44 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
       break;
   }
   const dialogError = formError || error;
-  return <Modal close={() => { if (!busy) show(null); }} closeLabel={t('close')} busy={busy} title={title}>
+  return <Modal close={close} closeLabel={t('close')} busy={busy} title={title}>
     {content}
     {dialogError && <p className="dialog-error error" role="alert">{t(dialogError)}</p>}
   </Modal>;
+}
+
+const channelActionPaths = {
+  refresh: 'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
+  subscribe: 'M12 5v14M5 12h14',
+  kick: 'M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5',
+  ban: 'M18.4 18.4 5.6 5.6M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+};
+
+function ChannelAction({ icon, label, disabled, onClick, type = 'button', primary }: {
+  icon: keyof typeof channelActionPaths; label: string; disabled: boolean;
+  onClick?(): void; type?: 'button' | 'submit'; primary?: boolean;
+}) {
+  const appearance = primary ? 'primary' : icon === 'ban' ? 'quiet danger-text' : 'quiet';
+  return <button type={type} className={`channel-action square-action ${appearance}`} aria-label={label} title={label}
+    disabled={disabled} onClick={onClick}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={channelActionPaths[icon]} />
+    </svg>
+  </button>;
+}
+
+const noticeMessages = {
+  kicked: 'noticeKicked', banned: 'noticeBanned', unbanned: 'noticeUnbanned',
+  password_reset: 'noticePasswordReset', channel_closed: 'noticeChannelClosed',
+} as const;
+
+export function ChannelNoticeDialog({ notices, t, close }: { notices: ChannelNotice[]; t: Translate; close(): void }) {
+  const messages = notices.flatMap(({ code, name }) => {
+    const message = noticeMessages[code];
+    return message ? [t(message, { name })] : [];
+  });
+  if (!messages.length) return null;
+  return <Modal close={close} closeLabel={t('close')} title={t('channelNoticeTitle')} notices={messages} />;
 }
 
 function MemberLabel({ member, t, own, owner }: { member: Member; t: Translate; own?: boolean; owner?: boolean }) {
@@ -207,20 +264,26 @@ function MemberLabel({ member, t, own, owner }: { member: Member; t: Translate; 
   </>;
 }
 
-function Modal({ children, close, title, closeLabel, busy }: {
-  children: ReactNode; close(): void; title: string; closeLabel: string; busy: boolean;
+function Modal({ children, close, title, closeLabel, busy, notices }: {
+  children?: ReactNode; close(): void; title: string; closeLabel: string; busy?: boolean; notices?: string[];
 }) {
   const node = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const noticeId = `${titleId}-notice`;
   useEffect(() => { node.current?.showModal(); }, []);
-  return <dialog ref={node} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="chat-dialog-title">
+  return <dialog ref={node} role={notices ? 'alertdialog' : undefined}
+    onCancel={event => { event.preventDefault(); close(); }} aria-labelledby={titleId} aria-describedby={notices ? noticeId : undefined}>
     <div className="dialog-heading">
-      <h2 id="chat-dialog-title">{title}</h2>
+      <h2 id={titleId}>{title}</h2>
       <button type="button" className="dialog-close" aria-label={closeLabel} title={closeLabel} disabled={busy} onClick={close}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>
       </button>
     </div>
+    {notices && <div id={noticeId} className="dialog-stack channel-prompt">
+      {notices.map((notice, index) => <p key={index}>{notice}</p>)}
+    </div>}
     {children}
   </dialog>;
 }
