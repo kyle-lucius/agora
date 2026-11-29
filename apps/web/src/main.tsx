@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Brand, home } from './brand';
 import { Connection, warmCrypto } from './connection';
@@ -32,6 +32,10 @@ function App() {
   const [draft, setDraft] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>();
+  const [resizing, setResizing] = useState(false);
+  const sidebar = useRef<HTMLElement>(null);
+  const drag = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const stream = useRef<HTMLDivElement>(null);
 
   function disconnect(message: MessageKey | '' = '') {
@@ -44,6 +48,8 @@ function App() {
     setDraft('');
     setDialog(null);
     setBusy(false);
+    drag.current = null;
+    setResizing(false);
     setChallenge('');
     setPhase('address');
     setError(message);
@@ -276,8 +282,9 @@ function App() {
     setDialog(null);
   }
 
-  return <div className="workspace">
-    <aside className="sidebar">
+  return <div className={resizing ? 'workspace is-resizing' : 'workspace'}
+    style={sidebarWidth === undefined ? undefined : { '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
+    <aside className="sidebar" ref={sidebar}>
       <header><Brand linked={false} /><div className="header-actions">
         <button className="icon-button" aria-label={t('createChannel')} title={t('createChannel')} disabled={busy} onClick={() => { setError(''); setDialog({ kind: 'create' }); }}>＋</button>
       </div></header>
@@ -309,6 +316,26 @@ function App() {
           </svg>
         </button></div>
     </aside>
+    <div className="workspace-divider" aria-hidden="true"
+      onPointerDown={event => {
+        if (event.pointerType !== 'mouse' || event.button !== 0 || !sidebar.current) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { pointerId: event.pointerId, startX: event.clientX, width: sidebar.current.getBoundingClientRect().width };
+        setResizing(true);
+      }}
+      onPointerMove={event => {
+        const start = drag.current;
+        if (start?.pointerId !== event.pointerId) return;
+        setSidebarWidth(Math.max(0, start.width + event.clientX - start.startX));
+      }}
+      onLostPointerCapture={event => {
+        if (drag.current?.pointerId !== event.pointerId) return;
+        // Retain the actual width if the pointer went beyond the layout limits.
+        setSidebarWidth(sidebar.current?.getBoundingClientRect().width);
+        drag.current = null;
+        setResizing(false);
+      }} />
     <main className="conversation">
       <header className="chat-header">
         <div className="channel-label"><strong>{active && channelTitle(active)}</strong><button className="member-link" onClick={() => { setError(''); setDialog({ kind: 'members' }); }}>{t('online', { count: online.members.length })}</button></div>
@@ -332,19 +359,12 @@ function App() {
       </form>
       {!draftFits(draft) && <small className="chat-error error" role="status">{t('messageTooLong')}</small>}
     </main>
-    {dialog && <Modal close={closeDialog}>
-      {dialog.kind === 'members' ? <>
-        <h2 id="chat-dialog-title">{t('onlineMembers')}</h2>
+    {dialog && <Modal close={closeDialog} closeLabel={t('close')} busy={busy}
+      title={dialog.kind === 'members' ? t('onlineMembers') :
+        dialog.kind === 'create' ? t('createChannel') : t('joinNamed', { name: channelTitle(dialog.channel) })}>
+      {dialog.kind === 'members' ?
         <ul className="members">{online.members.map(member => <li key={member.id}><span className="avatar personal">{member.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{member.name}</span></strong><small><span className="copyable">{member.word}</span>{member.id === online.self ? ' · ' + t('you') : ''}</small></span></li>)}</ul>
-      </> : <>
-        {dialog.kind === 'create' ? <div className="dialog-heading">
-          <h2 id="chat-dialog-title">{t('createChannel')}</h2>
-          <button type="button" className="dialog-close" aria-label={t('close')} title={t('close')} disabled={busy} onClick={closeDialog}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </div> : <h2 id="chat-dialog-title">{t('joinNamed', { name: channelTitle(dialog.channel) })}</h2>}
+      : (
         <form onSubmit={submitChannel} autoComplete="off">
           {dialog.kind === 'create' && <label>{t('channelName')}<input name="name" required autoFocus disabled={busy} /></label>}
           {dialog.kind === 'create' && <label>{t('channelDescription')}<input name="description" disabled={busy} /></label>}
@@ -353,8 +373,7 @@ function App() {
           {error && <p className="error" role="alert">{t(error)}</p>}
           <button className="primary" disabled={busy}>{t(dialog.kind === 'create' ? 'createAndJoin' : 'joinChannel')}</button>
         </form>
-      </>}
-      {dialog.kind !== 'create' && <button className="quiet" disabled={busy} onClick={closeDialog}>{t('close')}</button>}
+      )}
     </Modal>}
   </div>;
 }
@@ -395,10 +414,22 @@ function FingerprintInput({ value, change, invalid, reject }: {
   </span>;
 }
 
-function Modal({ children, close }: { children: React.ReactNode; close(): void }) {
+function Modal({ children, close, title, closeLabel, busy }: {
+  children: React.ReactNode; close(): void; title: string; closeLabel: string; busy: boolean;
+}) {
   const node = useRef<HTMLDialogElement>(null);
   useEffect(() => { node.current?.showModal(); }, []);
-  return <dialog ref={node} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="chat-dialog-title">{children}</dialog>;
+  return <dialog ref={node} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="chat-dialog-title">
+    <div className="dialog-heading">
+      <h2 id="chat-dialog-title">{title}</h2>
+      <button type="button" className="dialog-close" aria-label={closeLabel} title={closeLabel} disabled={busy} onClick={close}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+    {children}
+  </dialog>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

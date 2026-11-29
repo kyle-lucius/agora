@@ -6,8 +6,9 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN.PAT` release versions. The current version is `0.1.0`.
-The web UI reads its version from `package.json` at build time. Keep the
+Agora uses `MAJ.MIN` release versions. The current version is `0.2`.
+The web UI reads the first two components of the npm version in
+`package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
 packages. The chat protocol version is tracked separately.
 

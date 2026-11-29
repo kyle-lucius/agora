@@ -24,7 +24,7 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
     };
   }
 
-  const binary = process.env.AGORA_HOST_BINARY ?? `./downloads/agora-host-${version}-linux-amd64`;
+  const binary = process.env.AGORA_HOST_BINARY ?? `./downloads/agora-host-${version.split('.', 2).join('.')}-linux-amd64`;
   const host = spawn(binary, ['--listen', '127.0.0.1:0']);
   const signal = AbortSignal.timeout(15_000);
   const exited = once(host, 'exit');
@@ -33,6 +33,10 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
     if (host.pid) await exited;
   });
   const lines = createInterface({ input: host.stdout });
+  const terminal = createInterface({ input: host.stderr });
+  const channelLog = once(terminal, 'line', { signal });
+  // Handle early test failure without leaving a pending rejection.
+  void channelLog.catch(() => {});
   let address, fingerprint;
   for await (const line of lines) {
     address ??= /^(?:Encrypted chat|Local only): (ws:\/\/.*\/chat)$/.exec(line)?.[1];
@@ -82,6 +86,7 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
   assert.equal(groupListing.description, '项目讨论');
   assert.equal(groupListing.locked, true);
   assert.equal('password' in groupListing, false);
+  assert.match((await channelLog)[0], /Created channel "小组" \(channel-\d+\), password: "test-room"/);
   assert.notEqual(group.channel, 'lobby');
   lin.send({ type: 'join', channel: group.channel, password: 'wrong' });
   assert.equal((await lin.read()).code, 'wrong_password');

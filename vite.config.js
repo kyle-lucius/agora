@@ -7,7 +7,7 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
 export default defineConfig({
   root: 'apps/web',
   base: '/agora/',
-  define: { __AGORA_VERSION__: JSON.stringify(version) },
+  define: { __AGORA_VERSION__: JSON.stringify(version.split('.', 2).join('.')) },
   build: {
     outDir: '../../dist',
     emptyOutDir: true,
