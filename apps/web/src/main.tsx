@@ -3,22 +3,37 @@ import { createRoot } from 'react-dom/client';
 import { Brand, home } from './brand';
 import { Connection, warmCrypto } from './connection';
 import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog } from './channels';
-import { addressForHost, channelProtocol, defaultHostPort, draftFits, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
-  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type State } from './protocol';
+import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
+  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { errorKey, type MessageKey } from './locales';
+import { Composer, MessageBubble } from './message-view';
+import { appendMessage, appendUnread, quoteMessage, type CachedMessage, type ReplyTarget, type Unread } from './messages';
 import './style.css';
 
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
-type Response = State | Discovery | Bans;
-const emptyMessages: Message[] = [];
+type Response = State | Discovery | Bans | Message;
+const emptyMessages: CachedMessage[] = [];
+
+function isForeground() {
+  return document.visibilityState === 'visible' && document.hasFocus();
+}
+
+function clearUnread(unread: Map<string, Unread>, channel: string) {
+  if (!unread.has(channel)) return unread;
+  const next = new Map(unread);
+  next.delete(channel);
+  return next;
+}
 
 function goToChat(active: boolean) {
   history.replaceState(null, '', active ? '#/app' : home);
 }
 
 function App() {
-  const { locale, setLocale, t } = useLanguage('joinChat');
+  const [unread, setUnread] = useState(new Map<string, Unread>());
+  const unreadTotal = [...unread.values()].reduce((total, channel) => total + channel.count, 0);
+  const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal);
   const connection = useRef<Connection | null>(null);
   const current = useRef<State | null>(null);
   const pending = useRef<{ id: number; complete?: (event: Response) => void } | null>(null);
@@ -31,8 +46,8 @@ function App() {
   const [passcode, setPasscode] = useState('');
   const [challenge, setChallenge] = useState('');
   const [error, setError] = useState<MessageKey | ''>('');
-  const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, Message[]>());
-  const [draft, setDraft] = useState('');
+  const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, CachedMessage[]>());
+  const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [notices, setNotices] = useState<ChannelNotice[]>([]);
   const [busy, setBusy] = useState(false);
@@ -41,6 +56,7 @@ function App() {
   const sidebar = useRef<HTMLElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const stream = useRef<HTMLDivElement>(null);
+  const followMessages = useRef(true);
 
   function disconnect(message: MessageKey | '' = '') {
     connection.current?.close();
@@ -49,7 +65,8 @@ function App() {
     pending.current = null;
     setOnline(null);
     setMessagesByChannel(new Map());
-    setDraft('');
+    setReply(null);
+    setUnread(new Map());
     setDialog(null);
     setNotices([]);
     setBusy(false);
@@ -68,6 +85,12 @@ function App() {
     }
     window.addEventListener('hashchange', clearOnNavigation);
     window.addEventListener('pagehide', clearSession);
+    window.addEventListener('focus', readCurrentChannel);
+    document.addEventListener('visibilitychange', readCurrentChannel);
+    function readCurrentChannel() {
+      const channel = current.current?.channel;
+      if (channel && isForeground()) setUnread(old => clearUnread(old, channel));
+    }
     function clearSession() {
       setPasscode('');
       setName('');
@@ -77,21 +100,24 @@ function App() {
       connection.current?.close();
       window.removeEventListener('hashchange', clearOnNavigation);
       window.removeEventListener('pagehide', clearSession);
+      window.removeEventListener('focus', readCurrentChannel);
+      document.removeEventListener('visibilitychange', readCurrentChannel);
     };
   }, []);
 
   const messages = messagesByChannel.get(online?.channel ?? '') ?? emptyMessages;
   useEffect(() => {
-    if (stream.current) stream.current.scrollTop = stream.current.scrollHeight;
+    if (stream.current && followMessages.current) stream.current.scrollTop = stream.current.scrollHeight;
   }, [messages, online?.channel]);
 
   function onEvent(event: HostEvent) {
     if (event.type === 'message') {
-      if (current.current?.channels.some(channel => channel.id === event.channel)) {
-        setMessagesByChannel(old => new Map(old).set(event.channel,
-          [...(old.get(event.channel) ?? emptyMessages).slice(-299), event]));
+      const session = current.current;
+      if (session?.channels.some(channel => channel.id === event.channel)) {
+        setMessagesByChannel(old => new Map(old).set(event.channel, appendMessage(old.get(event.channel) ?? emptyMessages, event)));
+        const foreground = isForeground();
+        setUnread(old => appendUnread(old, event, session, foreground));
       }
-      return;
     }
     if (event.type === 'state') {
       if (event.protocol !== channelProtocol) {
@@ -110,13 +136,20 @@ function App() {
         setPhase('chat');
         goToChat(true);
       }
+      const ids = new Set(event.channels.map(channel => channel.id));
       setMessagesByChannel(old => {
-        const ids = new Set(event.channels.map(channel => channel.id));
         const remaining = [...old].filter(([id]) => ids.has(id));
         return remaining.length === old.size ? old : new Map(remaining);
       });
+      const foreground = isForeground();
+      setUnread(old => {
+        const remaining = [...old].filter(([id]) => ids.has(id));
+        const joined = remaining.length === old.size ? old : new Map(remaining);
+        return foreground ? clearUnread(joined, event.channel) : joined;
+      });
       if (previous?.channel !== event.channel) {
-        setDraft('');
+        followMessages.current = true;
+        setReply(null);
         setDialog(open => open && 'channelId' in open && open.channelId !== event.channel ? null : open);
       }
     }
@@ -208,7 +241,7 @@ function App() {
     }
   }
 
-  function request(input: ChannelRequest, complete?: (event: Response) => void) {
+  function request(input: ChannelRequest | MessageRequest, complete?: (event: Response) => void) {
     const id = requestId.current = (requestId.current % 0xffffffff) + 1;
     if (!send({ ...input, request_id: id })) return false;
     pending.current = { id, complete };
@@ -286,7 +319,16 @@ function App() {
   const active = online.channels.find(channel => channel.id === online.channel);
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
-  const validDraft = draftFits(online.channel, draft);
+  const features = online.message_features === true;
+  const visibleMessageIds = new Set(messages.map(message => message.id));
+
+  function jumpToMessage(id: string) {
+    const target = document.getElementById(`message-${id}`);
+    if (!target) return;
+    followMessages.current = false;
+    target.scrollIntoView({ block: 'center' });
+    target.focus({ preventScroll: true });
+  }
 
   return <div className={resizing ? 'workspace is-resizing' : 'workspace'}
     style={sidebarWidth === undefined ? undefined : { '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
@@ -300,6 +342,12 @@ function App() {
           aria-current={channel.id === online.channel ? 'true' : undefined} disabled={busy}
           onClick={() => { if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
           <ChannelLabel channel={channel} t={t} />
+          {unread.has(channel.id) && <span className="unread-count" aria-label={t(
+            unread.get(channel.id)?.mentioned ? 'unreadMention' : 'unreadMessages',
+            { count: unread.get(channel.id)?.count ?? 0 },
+          )}>
+            {unread.get(channel.id)?.mentioned && '@ '}{unread.get(channel.id)?.count}
+          </span>}
           <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>
         </button>)}
       </nav>
@@ -345,23 +393,24 @@ function App() {
           <LanguageSelect locale={locale} change={setLocale} />
         </div>
       </header>
-      <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite">
+      <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite"
+        onScroll={event => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          followMessages.current = scrollHeight - scrollTop - clientHeight <= 24;
+        }}>
         <div className="chat-notice">{t('history')}</div>
-        {messages.map((message, index) => <article className={`bubble ${message.sender.id === online.self ? 'own' : ''}`} key={index}>
-          <div className="sender"><span className="copyable">{message.sender.name}</span>{' '}<small className="copyable">{message.sender.word}</small></div>
-          <p className="copyable">{message.text}</p><time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
-        </article>)}
+        {messages.map((message, index) => <MessageBubble key={message.id ?? `legacy-${index}`}
+          message={message} self={online.self} locale={locale} t={t}
+          onReply={features && message.id && !busy ? () => setReply({ id: message.id!, quote: quoteMessage(message) }) : undefined}
+          onJump={message.reply_to && visibleMessageIds.has(message.reply_to) ? () => jumpToMessage(message.reply_to!) : undefined} />)}
       </div>
       {error && !dialog && <div className="chat-error error" role="alert">{t(error)}</div>}
-      <form className="composer" onSubmit={e => { e.preventDefault(); if (draft.trim() && validDraft && send({ type: 'message', channel: online.channel, text: draft })) setDraft(''); }}>
-        <input aria-label={t('message')} placeholder={t('writeMessage')} autoComplete="off" value={draft} onChange={e => setDraft(e.target.value)} />
-        <button type="submit" className="primary square-action" aria-label={t('sendMessage')} title={t('sendMessage')} disabled={busy || !draft.trim() || !validDraft}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />
-          </svg>
-        </button>
-      </form>
-      {!validDraft && <small className="chat-error error" role="status">{t('messageTooLong')}</small>}
+      <Composer key={online.channel} channel={online.channel} members={online.members} features={features}
+        requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
+        send={(message, accepted) => {
+          if (features) request(message, accepted);
+          else if (send(message)) accepted();
+        }} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans}

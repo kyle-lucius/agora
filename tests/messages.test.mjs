@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions } from '../apps/web/src/messages.ts';
+
+function message(id, text, fields = {}) {
+  return { type: 'message', channel: 'group', sender: { id: 'author', name: 'Ada', word: 'ABCD-EFGH' }, id, text, ...fields };
+}
+
+test('reply excerpts collapse whitespace and truncate by visible characters', () => {
+  assert.deepEqual(quoteMessage(message('1', '  今天\n\n 开会\t 好吗  ')), { author: 'Ada', text: '今天 开会 好吗' });
+  const prefix = '中'.repeat(46) + '👨‍👩‍👧‍👦' + 'e\u0301';
+  assert.equal(quoteMessage(message('1', prefix)).text, prefix);
+  assert.equal(quoteMessage(message('1', prefix + '结束')).text, prefix + '…');
+});
+
+test('cached replies keep their excerpt through eviction without providing it to late joiners', () => {
+  const original = message('1', '原文');
+  const reply = message('2', '回复', { reply_to: '1' });
+  assert.equal(appendMessage([], reply)[0].quote, undefined);
+  let cache = appendMessage([original], reply);
+  for (let id = 3; id <= 301; id++) cache = appendMessage(cache, message(String(id), 'new'));
+  assert.equal(cache.length, 300);
+  assert.equal(cache[0].id, reply.id);
+  assert.equal(cache[0].quote.text, original.text);
+  assert.equal(cache.some(item => item.id === original.id), false);
+});
+
+test('editing a mention detaches its identity and unrelated edits preserve its byte range', () => {
+  const bound = [{ id: 'member-2', start: 0, end: 3 }];
+  const moved = updateMentions('@同名 @同名', '@同名 @同名 @同名', bound, 4);
+  assert.deepEqual(moved, [{ id: 'member-2', start: 4, end: 7 }]);
+  assert.deepEqual(wireMentions('@同名 @同名 @同名', moved), [{ id: 'member-2', start: 8, end: 15 }]);
+  assert.deepEqual(updateMentions('@同名', '@别名', bound, 2), []);
+});
+
+test('unread mentions count only for the addressed identity and off-screen messages', () => {
+  const empty = new Map();
+  const state = { self: 'member-2', channel: 'group' };
+  const called = message('1', '@同名', { mentions: [{ id: 'member-2', start: 0, end: 7 }] });
+  assert.equal(appendUnread(empty, called, state, true), empty);
+  assert.deepEqual(appendUnread(empty, called, state, false).get('group'), { count: 1, mentioned: true });
+  const own = { ...called, sender: { id: state.self } };
+  assert.equal(appendUnread(empty, own, state, false), empty);
+  assert.deepEqual(appendUnread(empty, called, { self: 'member-1', channel: 'lobby' }, true).get('group'),
+    { count: 1, mentioned: false });
+});

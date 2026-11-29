@@ -11,13 +11,15 @@ function savedLocale(): Locale {
   }
 }
 
-export function useLanguage(page: 'joinChat' | 'downloadHost') {
+export function useLanguage(page: 'joinChat' | 'downloadHost', unread = 0) {
   const [locale, setLocale] = useState(savedLocale);
   useEffect(() => {
     document.documentElement.lang = locale;
-    document.title = 'Agora · ' + translate(locale, page);
     try { localStorage.setItem(storageKey, locale); } catch { /* Storage may be disabled. */ }
-  }, [locale, page]);
+  }, [locale]);
+  useEffect(() => {
+    document.title = (unread ? `(${unread}) ` : '') + 'Agora · ' + translate(locale, page);
+  }, [locale, page, unread]);
   return {
     locale, setLocale,
     t: (key: MessageKey, values?: Record<string, string | number>) => translate(locale, key, values),

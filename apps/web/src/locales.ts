@@ -89,6 +89,15 @@ const en = {
   noticeUnbanned: 'Your ban in {name} was lifted.',
   noticePasswordReset: 'The password for {name} changed. Subscribe again to rejoin.',
   noticeChannelClosed: '{name} closed because it has too few members.',
+  replyTo: 'Reply to {name}',
+  cancelReply: 'Cancel reply',
+  originalUnavailable: 'The original message is unavailable in this session.',
+  mentionMembers: 'Mention a member',
+  unreadMessages: '{count} unread',
+  unreadMention: '{count} unread, including a mention',
+  invalidReply: 'That reply target is invalid.',
+  invalidMention: 'A mention could not be sent. Choose the member again.',
+  mentionUnavailable: 'A mentioned member has left the channel. Remove the mention or choose a current member.',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -171,6 +180,15 @@ const zhCN: Dictionary = {
   noticeUnbanned: '「{name}」已解除对你的封禁。',
   noticePasswordReset: '「{name}」已更改密码，你需要重新订阅才能加入。',
   noticeChannelClosed: '「{name}」因成员人数不足已解散。',
+  replyTo: '回复 {name}',
+  cancelReply: '取消回复',
+  originalUnavailable: '原消息不在当前会话中',
+  mentionMembers: '提及成员',
+  unreadMessages: '{count} 条未读',
+  unreadMention: '{count} 条未读，其中有人提及你',
+  invalidReply: '回复的原消息无效。',
+  invalidMention: '提及发送失败，请重新选择成员。',
+  mentionUnavailable: '你提及的成员已离开频道。请移除该提及，或选择当前成员。',
 };
 
 const zhHK: Dictionary = {
@@ -250,6 +268,15 @@ const zhHK: Dictionary = {
   noticeUnbanned: '「{name}」已解除對你的封鎖。',
   noticePasswordReset: '「{name}」已更改密碼，你需要重新訂閱才能加入。',
   noticeChannelClosed: '「{name}」因成員人數不足已解散。',
+  replyTo: '回覆 {name}',
+  cancelReply: '取消回覆',
+  originalUnavailable: '原訊息不在目前的對話中',
+  mentionMembers: '提及成員',
+  unreadMessages: '{count} 則未讀',
+  unreadMention: '{count} 則未讀，其中有人提及你',
+  invalidReply: '回覆的原訊息無效。',
+  invalidMention: '無法傳送提及，請重新選擇成員。',
+  mentionUnavailable: '你提及的成員已離開頻道。請移除該提及，或選擇目前的成員。',
 };
 
 const de: Dictionary = {
@@ -336,6 +363,15 @@ const de: Dictionary = {
   noticeUnbanned: 'Deine Sperre in „{name}“ wurde aufgehoben.',
   noticePasswordReset: 'Das Passwort für „{name}“ wurde geändert. Abonniere den Kanal erneut, um ihn zu betreten.',
   noticeChannelClosed: '„{name}“ wurde aufgelöst, weil der Kanal zu wenige Mitglieder hat.',
+  replyTo: 'Auf {name} antworten',
+  cancelReply: 'Antwort verwerfen',
+  originalUnavailable: 'Die ursprüngliche Nachricht ist in dieser Sitzung nicht verfügbar.',
+  mentionMembers: 'Mitglied erwähnen',
+  unreadMessages: '{count} ungelesen',
+  unreadMention: '{count} ungelesen, darunter eine Erwähnung',
+  invalidReply: 'Die Nachricht, auf die du antwortest, ist ungültig.',
+  invalidMention: 'Eine Erwähnung konnte nicht gesendet werden. Wähle das Mitglied erneut aus.',
+  mentionUnavailable: 'Ein erwähntes Mitglied hat den Kanal verlassen. Entferne die Erwähnung oder wähle ein aktuelles Mitglied aus.',
 };
 
 export const languages = [
@@ -352,7 +388,12 @@ export function translate(locale: Locale, key: MessageKey, values: Record<string
 }
 
 export class UIError extends Error {
-  constructor(readonly key: MessageKey) { super(key); }
+  readonly key: MessageKey;
+
+  constructor(key: MessageKey) {
+    super(key);
+    this.key = key;
+  }
 }
 
 export const errorKey = (error: unknown, fallback: MessageKey): MessageKey =>

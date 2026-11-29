@@ -1,13 +1,13 @@
 {
   "name": "agora-web",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-crypto.mjs && vite",
     "build": "node scripts/build-crypto.mjs && tsc --noEmit && vite build && node scripts/stage-pages.mjs",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/noto-sans": "5.3.0",

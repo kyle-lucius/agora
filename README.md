@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current version is `1.0`.
+Agora uses `MAJ.MIN` release versions. The current version is `1.1`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -35,7 +35,8 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora 1.0 uses channel protocol 3. Use the matching 1.0 Web client and Host.
+Agora 1.1 uses channel protocol 3 and advertises optional message features.
+Use the matching 1.1 Web client and Host for replies and mentions.
 Build and run the sibling Host source for local development. Agora Hub stays
 subscribed throughout the connection. The sidebar lists subscribed channels.
 Open channel discovery from the add button to browse public channels or include
@@ -46,6 +47,14 @@ subscription order when the owner leaves, and a departure that reduces a
 channel to one member dissolves it. Changing a password can preserve existing
 subscriptions or require everyone except the owner to subscribe again. The
 browser keeps a bounded live message list per subscription in page memory.
+
+Replies carry only the original message ID. The browser creates a single-line
+excerpt of up to 48 graphemes from its own cache and retains it with the reply.
+An unavailable original is labeled accordingly. Mentions bind selected text to
+a member's identity and are validated by Host at send time. Channel unread
+counts and mention markers, plus the total in the tab title, are local to the
+page and clear when the channel is viewed in the foreground. Older Hosts
+continue to support plain messages and client-side unread counts.
 
 ## Identity and transport
 

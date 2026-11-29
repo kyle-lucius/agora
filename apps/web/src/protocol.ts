@@ -4,9 +4,11 @@ export type Member = { id: string; name: string; word: string };
 export type Channel = { id: string; name: string; description?: string; locked: boolean; count: number; owner?: string };
 export type State = {
   type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
-  members: Member[]; request_id?: number; notices?: ChannelNotice[];
+  members: Member[]; request_id?: number; notices?: ChannelNotice[]; message_features?: boolean;
 };
-export type Message = { type: 'message'; channel: string; sender: Member; text: string; time: string };
+export type Mention = { id: string; start: number; end: number };
+export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[] };
+export type Message = MessageRequest & { id?: string; sender: Member; time: string; request_id?: number };
 export type Discovery = { type: 'discovery'; channels?: Channel[]; request_id: number };
 export type Bans = { type: 'bans'; channel: string; bans?: Member[]; request_id: number };
 export type ChannelNotice = {
@@ -69,8 +71,9 @@ export function validateIdentity(name: string, passcode: string) {
   return trimmed;
 }
 
-export const draftFits = (channel: string, text: string) =>
-  utf8.encode(text).length <= 2048 && utf8.encode(JSON.stringify({ type: 'message', channel, text })).length <= 4096;
+export const draftFits = (message: MessageRequest, requestID?: number) =>
+  utf8.encode(message.text).length <= 2048 &&
+  utf8.encode(JSON.stringify({ ...message, request_id: requestID })).length <= 4096;
 
 const hostErrors = new Map<string, MessageKey>([
   ['invalid_name', 'invalidNameLength'], ['invalid_identity', 'invalidIdentity'],
@@ -82,6 +85,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['channel_banned', 'channelBanned'], ['not_subscribed', 'notSubscribed'], ['hub_required', 'hubRequired'],
   ['owner_required', 'ownerRequired'], ['password_unchanged', 'passwordUnchanged'],
   ['invalid_member', 'invalidMember'], ['ban_limit', 'banLimit'], ['ban_not_found', 'banNotFound'],
+  ['invalid_reply', 'invalidReply'], ['invalid_mention', 'invalidMention'], ['mention_unavailable', 'mentionUnavailable'],
 ]);
 
 export const hostErrorKey = (code: string) => hostErrors.get(code) ?? 'hostError';
