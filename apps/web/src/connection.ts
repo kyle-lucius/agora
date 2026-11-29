@@ -1,4 +1,4 @@
-import { utf8, type HostEvent } from './protocol.ts';
+import { channelProtocol, utf8, type HostEvent } from './protocol.ts';
 import { UIError, errorKey, type MessageKey } from './locales';
 
 type CryptoResult = { value: unknown; error?: string };
@@ -100,7 +100,7 @@ export class Connection {
     const password = utf8.encode(passcode);
     try {
       cryptoCall('derive', name, password);
-      this.send({ ...cryptoCall<object>('proof', ''), type: 'hello' });
+      this.send({ ...cryptoCall<object>('proof', ''), type: 'hello', protocol: channelProtocol });
     } finally {
       password.fill(0);
     }

@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current version is `0.3`.
+Agora uses `MAJ.MIN` release versions. The current version is `1.0`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -30,8 +30,22 @@ Run `npm run dev` for development, or `npm run preview` after building to
 preview the complete output, including downloads. To accept the development origin, launch
 Host with `--origin http://localhost:5173` when using the
 default Vite origin. For the automated protocol test, build first and run
-`npm test` on Linux x86-64. On other systems set `AGORA_HOST_BINARY` to a
-native Host executable. The test uses only a temporary loopback Host.
+`npm test`. It builds the sibling Host source as a native executable for a
+temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
+
+## Channels
+
+Agora 1.0 uses channel protocol 3. Use the matching 1.0 Web client and Host.
+Build and run the sibling Host source for local development. Agora Hub stays
+subscribed throughout the connection. The sidebar lists subscribed channels.
+Open channel discovery from the add button to browse public channels or include
+private channels. Switching between subscriptions leaves membership intact.
+
+Custom channels can be managed by their current owner. Ownership follows
+subscription order when the owner leaves, and a departure that reduces a
+channel to one member dissolves it. Changing a password can preserve existing
+subscriptions or require everyone except the owner to subscribe again. The
+browser keeps a bounded live message list per subscription in page memory.
 
 ## Identity and transport
 

@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 
 const utf8 = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
-const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const run = promisify(execFile);
 
-test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async t => {
+test('browser WASM interoperates with Agora Host channel protocol 3', { timeout: 60_000 }, async t => {
   await import('../apps/web/public/crypto/wasm_exec.js');
   const bytes = await readFile(new URL('../apps/web/public/crypto/agora.wasm', import.meta.url));
   async function engine() {
@@ -24,14 +27,28 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
     };
   }
 
-  const binary = process.env.AGORA_HOST_BINARY ?? `./downloads/agora-host-${version.split('.', 2).join('.')}-linux-amd64`;
-  const host = spawn(binary, ['--listen', '127.0.0.1:0']);
-  const signal = AbortSignal.timeout(15_000);
-  const exited = once(host, 'exit');
+  let binary = process.env.AGORA_HOST_BINARY;
+  let buildDirectory;
+  let host;
+  let exited;
   t.after(async () => {
-    if (host.exitCode === null && host.signalCode === null && host.pid) host.kill('SIGINT');
-    if (host.pid) await exited;
+    if (host?.pid) {
+      if (host.exitCode === null && host.signalCode === null) host.kill();
+      await exited;
+    }
+    if (buildDirectory) await rm(buildDirectory, { recursive: true, force: true });
   });
+  if (!binary) {
+    buildDirectory = await mkdtemp(join(tmpdir(), 'agora-host-test-'));
+    binary = join(buildDirectory, process.platform === 'win32' ? 'agora-host.exe' : 'agora-host');
+    await run('go', ['build', '-o', binary, './cmd/agora-host'], {
+      cwd: new URL('../../agora-host/', import.meta.url), timeout: 40_000,
+    });
+  }
+  host = spawn(binary, ['--listen', '127.0.0.1:0']);
+  const signal = AbortSignal.timeout(15_000);
+  exited = once(host, 'exit');
+  void exited.catch(() => {});
   const lines = createInterface({ input: host.stdout });
   const terminal = createInterface({ input: host.stderr });
   const channelLog = once(terminal, 'line', { signal });
@@ -67,12 +84,13 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
     crypto('derive', name, utf8.encode('local test passcode only'));
     const send = value => socket.send(crypto('encrypt', utf8.encode(JSON.stringify(value))));
     const read = async () => JSON.parse(decode.decode(crypto('decrypt', await frame())));
-    send({ type: 'hello', ...crypto('proof', '') });
+    send({ type: 'hello', protocol: 3, ...crypto('proof', '') });
     return { crypto, socket, send, read };
   }
 
   const nova = await connect('Nova', true);
   const first = await nova.read();
+  assert.equal(first.protocol, 3);
   assert.equal(first.channel, 'lobby');
   assert.match(first.members[0].word, /^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
   const lin = await connect('Lin');
@@ -80,25 +98,48 @@ test('browser WASM interoperates with Agora Host v2', { timeout: 20_000 }, async
   assert.equal((await lin.read()).members.length, 2);
   nova.send({ type: 'create', name: '小组', description: 'x'.repeat(161), password: 'test-room' });
   assert.equal((await nova.read()).code, 'invalid_channel_description');
-  nova.send({ type: 'create', name: '小组', description: '  项目讨论  ', password: 'test-room' });
+  nova.send({ type: 'create', name: '小组', description: '  项目讨论  ', password: 'test-room', request_id: 1 });
   const group = await nova.read();
-  const groupListing = (await lin.read()).channels.find(channel => channel.id === group.channel);
+  assert.equal(group.request_id, 1);
+  assert.deepEqual(group.channels.map(channel => channel.id), ['lobby', group.channel]);
+  assert.equal(group.channels[1].owner, first.self);
+  lin.send({ type: 'discover', request_id: 2 });
+  assert.deepEqual(await lin.read(), { type: 'discovery', request_id: 2 });
+  lin.send({ type: 'discover', include_private: true, request_id: 3 });
+  const discovery = await lin.read();
+  assert.equal(discovery.request_id, 3);
+  const groupListing = discovery.channels.find(channel => channel.id === group.channel);
   assert.equal(groupListing.description, '项目讨论');
   assert.equal(groupListing.locked, true);
   assert.equal('password' in groupListing, false);
+  assert.equal('owner' in groupListing, false);
   assert.match((await channelLog)[0], /Created channel "小组" \(channel-\d+\), password: "test-room"/);
   assert.notEqual(group.channel, 'lobby');
-  lin.send({ type: 'join', channel: group.channel, password: 'wrong' });
-  assert.equal((await lin.read()).code, 'wrong_password');
-  lin.send({ type: 'join', channel: group.channel, password: 'test-room' });
+  lin.send({ type: 'subscribe', channel: group.channel, password: 'wrong', request_id: 4 });
+  assert.deepEqual(await lin.read(), { type: 'error', request_id: 4, code: 'wrong_password' });
+  lin.send({ type: 'subscribe', channel: group.channel, password: 'test-room' });
   assert.equal((await nova.read()).members.length, 2);
   assert.equal((await lin.read()).channel, group.channel);
-  lin.send({ type: 'message', text: '你好，Nova！' });
-  assert.equal((await nova.read()).text, '你好，Nova！');
-  assert.equal((await lin.read()).text, '你好，Nova！');
+  lin.send({ type: 'update_channel', channel: group.channel, name: 'Forbidden' });
+  assert.equal((await lin.read()).code, 'owner_required');
+  lin.send({ type: 'select', channel: 'lobby', request_id: 5 });
+  assert.equal((await lin.read()).channel, 'lobby');
+  nova.send({ type: 'message', channel: group.channel, text: '你好，Lin！' });
+  assert.equal((await nova.read()).text, '你好，Lin！');
+  assert.equal((await lin.read()).text, '你好，Lin！');
+  nova.send({ type: 'update_channel', channel: group.channel, name: '新小组', password_change: true, password: 'new-room', reset_members: true });
+  assert.equal((await nova.read()).channels[1].name, '新小组');
+  assert.equal((await lin.read()).channels.length, 1);
+  lin.send({ type: 'subscribe', channel: group.channel, password: 'new-room' });
+  assert.equal((await nova.read()).members.length, 2);
+  assert.equal((await lin.read()).channel, group.channel);
+  lin.send({ type: 'leave', channel: group.channel });
+  assert.equal((await lin.read()).channel, 'lobby');
+  assert.equal((await nova.read()).channel, 'lobby');
   const replacement = await connect('Nova');
-  const { code, challenge } = await replacement.read();
+  const { code, protocol, challenge } = await replacement.read();
   assert.equal(code, 'identity_in_use');
+  assert.equal(protocol, 3);
   const oldClosed = once(nova.socket, 'close', { signal });
   replacement.send({ type: 'takeover', challenge, ...replacement.crypto('proof', challenge) });
   const after = await replacement.read();
