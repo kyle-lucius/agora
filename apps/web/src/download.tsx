@@ -41,6 +41,7 @@ function PlatformIcon({ platform }: { platform: Platform }) {
 function Downloads() {
   const { locale, setLocale, t } = useLanguage('downloadHost');
   const { theme, changeTheme } = useTheme();
+  const platformLabel = (platform: Platform) => locale === 'ccXH' ? `"${platform.toLowerCase()}"` : platform;
   return <div className="entry host-entry">
     <header className="site-bar"><Brand /><div className="header-actions">
       <a href={home}>{t('joinChat')}</a>
@@ -56,9 +57,9 @@ function Downloads() {
       <div className="download-grid">
         {downloads.map(item => <section className="download-option" key={item.name}>
           <PlatformIcon platform={item.name} />
-          <h2>{item.name}</h2><p>{item.detail}</p>
+          <h2>{platformLabel(item.name)}</h2><p>{item.detail}</p>
           <a className={currentPlatform && currentPlatform !== item.name ? 'primary download-muted' : 'primary'}
-            download href={`${home}downloads/${item.file}`}>{t('downloadPlatform', { platform: item.name })}</a>
+            download href={`${home}downloads/${item.file}`}>{t('downloadPlatform', { platform: platformLabel(item.name) })}</a>
         </section>)}
       </div>
       <section className="instructions">
@@ -66,12 +67,12 @@ function Downloads() {
         <p>{t('startInstructions', { port: defaultHostPort })}</p>
         <div className="download-grid launch-grid">
           <div className="launch-platform">
-            <h3>Windows</h3>
+            <h3>{platformLabel('Windows')}</h3>
             <p>{t('windowsLaunch')}</p>
             <pre><code>{'.\\' + downloads[0].file}</code></pre>
           </div>
           <div className="launch-platform">
-            <h3>Linux</h3>
+            <h3>{platformLabel('Linux')}</h3>
             <p>{t('linuxLaunch')}</p>
             <pre><code>{`chmod +x ${downloads[1].file}\n./${downloads[1].file}`}</code></pre>
           </div>

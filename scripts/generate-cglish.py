@@ -16,6 +16,7 @@ INITIAL = re.compile(r"^(zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])")
 TONE = {"1": "\ue000", "2": "\ue001", "3": "\ue002", "4": "\ue003", "5": "※"}
 TOKEN = re.compile(r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`""")
 PROTECTED = re.compile(r"\$?\{[^{}]*\}|\\(?:u\{[0-9A-Fa-f]+\}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|.)")
+ENGLISH = re.compile(r"[./]?[A-Za-z][A-Za-z0-9]*(?:[+-][A-Za-z0-9]+)*(?: +[A-Za-z][A-Za-z0-9]*(?:[+-][A-Za-z0-9]+)*)*")
 
 # Readings whose context differs from the library's default dictionary.
 PHRASES = {
@@ -49,27 +50,38 @@ def convert_han(match: re.Match[str]) -> str:
     )
 
 
-def convert_literal(match: re.Match[str]) -> str:
+def convert_literal(match: re.Match[str], hub_name: str) -> str:
     token = match[0]
     if token.startswith("/"):
         return token
+    delimiter = token[0]
+    quote = '\\"' if delimiter == '"' else '"'
+
+    def convert_text(text: str) -> str:
+        # Quote the source's English before adding any Pinyin letters.
+        text = ENGLISH.sub(lambda english: quote + english[0].lower() + quote, text)
+        return HAN.sub(convert_han, text)
+
     # Preserve interpolation expressions, replacement fields and escapes.
     parts = []
     start = 0
-    for protected in PROTECTED.finditer(token):
-        parts.append(HAN.sub(convert_han, token[start:protected.start()]))
-        parts.append(protected[0])
+    body = token[1:-1]
+    for protected in PROTECTED.finditer(body):
+        parts.append(convert_text(body[start:protected.start()]))
+        parts.append(quote + hub_name.lower() + quote if protected[0] == "${hubName}" else protected[0])
         start = protected.end()
-    parts.append(HAN.sub(convert_han, token[start:]))
-    return "".join(parts)
+    parts.append(convert_text(body[start:]))
+    return delimiter + "".join(parts) + delimiter
 
 
 def generate(source: str) -> str:
     zh = re.search(r"^const zhCN: Dictionary = \{\n(.*?)^\};$", source, re.M | re.S)
     cc = re.search(r"^const ccXH: Dictionary = \{\n.*?^\};$", source, re.M | re.S)
-    if zh is None or cc is None:
-        raise ValueError("Could not find the zhCN and ccXH dictionaries")
-    contents = TOKEN.sub(convert_literal, zh[1])
+    hub_name = re.search(r"^const hubName = '([^']+)';$", source, re.M)
+    if zh is None or cc is None or hub_name is None:
+        raise ValueError("Could not find the locale dictionaries or the Agora Hub name")
+    contents = TOKEN.sub(lambda match: convert_literal(match, hub_name[1]), zh[1])
+    contents = re.sub(r'^  lobby: hubName,', lambda _: f"""  lobby: '"{hub_name[1].lower()}"',""", contents, flags=re.M)
     replacement = (
         "const ccXH: Dictionary = {\n"
         "  // Generated from zhCN by scripts/generate-cglish.py.\n"

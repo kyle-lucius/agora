@@ -6,6 +6,7 @@
 @font-face {
   font-family: "Cglish";
   src: url("./fonts/Cglish.woff2") format("woff2");
+  font-weight: 500 750;
   font-display: swap;
 }
 

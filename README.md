@@ -22,8 +22,8 @@ existing GitHub Pages branch/root configuration for `/agora/`.
 
 After editing Simplified Chinese translations, regenerate the Cglish
 dictionary with `uv run scripts/generate-cglish.py`. Add `--check` to verify it
-without writing. The script preserves punctuation, placeholders, and existing
-Latin text. It keeps the `y` and `w` of written Pinyin lowercase and uses
+without writing. The script preserves punctuation and placeholders and puts
+English phrases in lowercase double quotes. It keeps the `y` and `w` of written Pinyin lowercase and uses
 U+E000–U+E003 for tones 1–4 and `※` for neutral tone.
 
 - `/agora/` verifies the Host's eight-character fingerprint code before login.
