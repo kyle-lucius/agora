@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { utf8, type Channel, type ChannelNotice, type ChannelRequest, type Member, type State } from './protocol';
+import { utf8, type Channel, type ChannelNotice, type ChannelRequest, type DiscoveryUser, type Member, type State } from './protocol';
 import type { MessageKey } from './locales';
+import { PersonalAvatar } from './avatar';
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 type Moderation = 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'mute';
@@ -17,7 +18,7 @@ const moderationPrompts = {
 
 export type Dialog =
   | { kind: 'add' | 'create' | 'disconnect' }
-  | { kind: 'discover'; includePrivate: boolean; channels: Channel[]; users: Member[]; tab: DiscoveryTab }
+  | { kind: 'discover'; includePrivate: boolean; channels: Channel[]; users: DiscoveryUser[]; tab: DiscoveryTab }
   | { kind: 'subscribe'; channel: Channel; includePrivate: boolean }
   | { kind: 'members' | 'settings' | 'leave'; channelId: string }
   | { kind: 'bans'; channelId: string; bans: Member[] }
@@ -29,13 +30,14 @@ export function channelTitle(channel: Channel, t: Translate) {
 
 export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate }) {
   return <>
-    <span className={channel.direct_peer ? 'avatar personal' : channel.id === 'lobby' ? 'avatar lobby' : 'avatar'}
-      aria-hidden="true">{channel.direct_peer ? channel.direct_peer.name.slice(0, 1) : channel.id === 'lobby' ?
-      <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-        <path d="M10 10 6 6m8 4 4-4m-8 8-4 4m8-4 4 4" />
-        <circle cx="12" cy="12" r="3" /><circle cx="4.5" cy="4.5" r="1.6" /><circle cx="19.5" cy="4.5" r="1.6" />
-        <circle cx="4.5" cy="19.5" r="1.6" /><circle cx="19.5" cy="19.5" r="1.6" />
-      </svg> : '#'}</span>
+    {channel.direct_peer ? <PersonalAvatar member={channel.direct_peer} /> :
+      <span className={channel.id === 'lobby' ? 'avatar lobby' : 'avatar'}
+        aria-hidden="true">{channel.id === 'lobby' ?
+        <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+          <path d="M10 10 6 6m8 4 4-4m-8 8-4 4m8-4 4 4" />
+          <circle cx="12" cy="12" r="3" /><circle cx="4.5" cy="4.5" r="1.6" /><circle cx="19.5" cy="4.5" r="1.6" />
+          <circle cx="4.5" cy="19.5" r="1.6" /><circle cx="19.5" cy="19.5" r="1.6" />
+        </svg> : '#'}</span>}
     <span className="channel-label">
       <strong>{channelTitle(channel, t)}{channel.locked && <span className="channel-lock" role="img" aria-label={t('locked')}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -47,10 +49,11 @@ export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate })
   </>;
 }
 
-export function ChannelDialog({ dialog, online, active, t, busy, error, show, discover, listBans, submit, disconnect }: {
+export function ChannelDialog({ dialog, online, active, t, busy, error, show, discover, listBans, submit, disconnect, includeOffline }: {
   dialog: Dialog; online: State; active: Channel | undefined; t: Translate; busy: boolean; error: MessageKey | '';
   show(dialog: Dialog | null): void;
-  discover(includePrivate: boolean, tab?: DiscoveryTab): void;
+  discover(includePrivate: boolean, tab?: DiscoveryTab, offline?: boolean): void;
+  includeOffline: boolean;
   listBans(channelId: string): void;
   submit(input: ChannelRequest, complete?: () => void): boolean;
   disconnect(): void;
@@ -129,19 +132,18 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
         </div>
         <div className="discovery-panel" id={`${discoveryId}-users-panel`} role="tabpanel"
           aria-labelledby={`${discoveryId}-users`} hidden={dialog.tab !== 'users'}>
-          <div className="channel-tools discovery-refresh">
+          <div className="channel-tools">
+            <label className="check-option"><input type="checkbox" checked={includeOffline} disabled={busy}
+              onChange={event => discover(dialog.includePrivate, 'users', event.currentTarget.checked)} />{t('showOfflineUsers')}</label>
             <ChannelAction icon="refresh" label={t('refreshUsers')} disabled={busy}
               onClick={() => discover(dialog.includePrivate, 'users')} />
           </div>
           {busy && dialog.users.length === 0 && <p className="muted" role="status">{t('loadingMembers')}</p>}
           <ul className="members discovery-users">{dialog.users.map(member => <li key={member.id}>
-            {member.id === online.self ? <MemberLabel member={member} t={t} own /> :
-              <button type="button" className="discovery-user" disabled={busy}
-              aria-label={t('chatWith', { name: member.name })}
-              onClick={() => submit({ type: 'open_direct', target: member.id })}>
-                <MemberLabel member={member} t={t} />
-                <span className="quiet">{t('startChat')}</span>
-              </button>}
+            <MemberLabel member={member} t={t} own={member.id === online.self} offline={member.offline} />
+            {member.id !== online.self && <ChannelAction icon="chat"
+              label={t('chatWith', { name: member.name })}
+              disabled={busy} onClick={() => submit({ type: 'open_direct', target: member.id })} />}
           </li>)}</ul>
         </div>
         <div className="discovery-panel" id={`${discoveryId}-channels-panel`} role="tabpanel"
@@ -283,6 +285,7 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
 }
 
 const channelActionPaths = {
+  chat: 'M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.7-3.6a7.5 7.5 0 1 1 13.8-3.9Z',
   refresh: 'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
   subscribe: 'M12 5v14M5 12h14',
   kick: 'M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5',
@@ -321,12 +324,14 @@ export function ChannelNoticeDialog({ notices, t, close }: { notices: ChannelNot
   return <Modal close={close} closeLabel={t('close')} title={t('channelNoticeTitle')} notices={messages} />;
 }
 
-function MemberLabel({ member, t, own, owner, muted }: { member: Member; t: Translate; own?: boolean; owner?: boolean; muted?: boolean }) {
+function MemberLabel({ member, t, own, owner, muted, offline }: {
+  member: Member; t: Translate; own?: boolean; owner?: boolean; muted?: boolean; offline?: boolean;
+}) {
   return <>
-    <span className="avatar personal" aria-hidden="true">{member.name.slice(0, 1)}</span>
+    <PersonalAvatar member={member} />
     <span className="channel-label">
       <strong><span className="copyable">{member.name}</span></strong>
-      <small><span className="copyable">{member.word}</span>{own && ' · ' + t('you')}{owner && ' · ' + t('channelOwner')}</small>
+      <small><span className="copyable">{member.word}</span>{own && ' · ' + t('you')}{owner && ' · ' + t('channelOwner')}{offline && ' · ' + t('userOffline')}</small>
       {muted && <small className="member-muted">{t('memberMuted')}</small>}
     </span>
   </>;

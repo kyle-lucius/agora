@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { agoraVersion, Brand, home } from './brand';
+import { PersonalAvatar } from './avatar';
 import { Connection, warmCrypto } from './connection';
 import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
+  type AttachmentStart,
   type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest,
   type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { ThemeSelect, useTheme } from './theme';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
-import { appendMessage, appendUnread, quoteMessage, updateReactions, type CachedMessage, type ReplyTarget, type Unread } from './messages';
+import { cacheMessage, appendUnread, quoteMessage, updateReactions, type CachedMessage, type ReplyTarget, type Unread } from './messages';
 import './style.css';
 
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
@@ -44,7 +46,7 @@ function App() {
   const { theme, changeTheme } = useTheme();
   const connection = useRef<Connection | null>(null);
   const current = useRef<State | null>(null);
-  const pending = useRef<{ id: number; complete?: (event: Response) => void } | null>(null);
+  const pending = useRef<{ id: number; complete?: (event: Response) => void; failed?: () => void } | null>(null);
   const requestId = useRef(0);
   const [phase, setPhase] = useState<Phase>('address');
   const [online, setOnline] = useState<State | null>(null);
@@ -58,6 +60,7 @@ function App() {
   const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, CachedMessage[]>());
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [includeOffline, setIncludeOffline] = useState(false);
   const [notices, setNotices] = useState<ChannelNotice[]>([]);
   const [busy, setBusy] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>();
@@ -77,6 +80,7 @@ function App() {
     setReply(null);
     setUnread(new Map());
     setDialog(null);
+    setIncludeOffline(false);
     setNotices([]);
     setBusy(false);
     drag.current = null;
@@ -124,9 +128,10 @@ function App() {
     if (event.type === 'message') {
       const session = current.current;
       if (session?.channels.some(channel => channel.id === event.channel)) {
-        setMessagesByChannel(old => new Map(old).set(event.channel, appendMessage(old.get(event.channel) ?? emptyMessages, event)));
+        setMessagesByChannel(old => cacheMessage(old, event));
         const foreground = isForeground();
         setUnread(old => appendUnread(old, event, session, foreground));
+        if (event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
       }
     }
     if (event.type === 'reaction') {
@@ -179,6 +184,7 @@ function App() {
       pending.current = null;
       setBusy(false);
       if (event.type !== 'error') operation.complete?.(event);
+      else operation.failed?.();
     }
     if (event.type !== 'error') return;
     if (!current.current && event.code === 'identity_in_use' && event.challenge) {
@@ -270,16 +276,35 @@ function App() {
     return true;
   }
 
+  function upload(input: AttachmentStart, file: File, progress: (sent: number) => void, complete: () => void, failed: () => void) {
+    const session = connection.current;
+    if (!session || pending.current) return;
+    const id = requestId.current = (requestId.current % 0xffffffff) + 1;
+    pending.current = { id, complete, failed };
+    setBusy(true);
+    setError('');
+    void session.sendAttachment(input, file, id, progress).catch(problem => {
+      if (session !== connection.current || pending.current?.id !== id) return;
+      pending.current = null;
+      setBusy(false);
+      failed();
+      setError(errorKey(problem, 'attachmentInterrupted'));
+    });
+  }
+
   function showDialog(next: Dialog | null) {
     setError('');
     setDialog(next);
   }
 
-  function discover(includePrivate: boolean, tab: DiscoveryTab = 'channels') {
-    if (request({ type: 'discover', include_private: includePrivate }, event => {
+  function discover(includePrivate: boolean, tab: DiscoveryTab = 'channels', offline = includeOffline) {
+    if (request({ type: 'discover', include_private: includePrivate, include_offline: offline }, event => {
       if (event.type === 'discovery') setDialog(open => open?.kind === 'discover'
         ? { ...open, channels: event.channels ?? [], users: event.users ?? [] } : open);
-    })) setDialog({ kind: 'discover', includePrivate, tab, channels: [], users: [] });
+    })) {
+      setIncludeOffline(offline);
+      setDialog({ kind: 'discover', includePrivate, tab, channels: [], users: [] });
+    }
   }
 
   function listBans(channelId: string) {
@@ -375,7 +400,7 @@ function App() {
           {!channel.direct_peer && <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>}
         </button>)}
       </nav>
-      <div className="account"><span className="avatar personal">{self?.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
+      <div className="account"><PersonalAvatar member={self} /><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
         <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')}
           disabled={busy} onClick={() => showDialog({ kind: 'disconnect' })}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -442,12 +467,11 @@ function App() {
       {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
       {self?.muted && <p className="chat-error muted composer-muted" role="status">{t('channelMuted')}</p>}
       <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
-        unavailable={Boolean(active?.direct_peer && active.count < 2)}
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
-        send={request} />
+        send={request} upload={upload} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
-      t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans}
+      t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}
       disconnect={() => disconnect()}
       submit={(input, complete = () => setDialog(null)) => request(input, event => {
         if ('channelId' in dialog && event.type === 'state' && dialog.channelId !== event.channel) setDialog(null);

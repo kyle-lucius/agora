@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
-import { channelProtocol } from '../apps/web/src/protocol.ts';
+import { attachmentChunkLimit, attachmentLimit, channelProtocol } from '../apps/web/src/protocol.ts';
 
 const utf8 = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
@@ -103,6 +103,35 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await nova.read()).members.length, 2);
   const linState = await lin.read();
   assert.equal(linState.members.length, 2);
+  const upload = { type: 'attachment_start', channel: 'lobby', request_id: 21, text: '',
+    attachment: { name: 'notes.txt', size: attachmentLimit + 1 } };
+  nova.send(upload);
+  assert.deepEqual(await nova.read(), { type: 'error', code: 'attachment_too_large', request_id: 21 });
+  nova.send({ ...upload, type: 'message' });
+  assert.equal((await nova.read()).code, 'invalid_attachment');
+  const bytesToSend = Buffer.alloc(attachmentChunkLimit + 7, 0x61);
+  const file = { name: 'notes.txt', size: bytesToSend.length };
+  nova.send({ ...upload, attachment: file });
+  assert.deepEqual(await nova.read(), { type: 'attachment_ready', request_id: 21 });
+  nova.send({ type: 'attachment_commit', request_id: 21 });
+  assert.deepEqual(await nova.read(), { type: 'error', code: 'invalid_attachment', request_id: 21 });
+  nova.send({ ...upload, attachment: file });
+  assert.equal((await nova.read()).type, 'attachment_ready');
+  for (let offset = 0; offset < bytesToSend.length; offset += attachmentChunkLimit) {
+    const data = bytesToSend.subarray(offset, offset + attachmentChunkLimit).toString('base64');
+    nova.send({ type: 'attachment_chunk', data, request_id: 21 });
+    assert.equal((await nova.read()).type, 'attachment_ready');
+  }
+  nova.send({ type: 'attachment_commit', request_id: 21 });
+  for (const client of [nova, lin]) {
+    const chunks = [await client.read(), await client.read()];
+    assert.ok(chunks.every(part => part.type === 'attachment_chunk'));
+    assert.deepEqual(Buffer.concat(chunks.map(part => Buffer.from(part.data, 'base64'))), bytesToSend);
+    const delivery = await client.read();
+    assert.equal(delivery.type, 'message');
+    assert.deepEqual(delivery.attachment, file);
+    assert.equal(delivery.request_id, client === nova ? 21 : undefined);
+  }
   nova.send({ type: 'create', name: '小组', description: 'x'.repeat(161), password: 'test-room' });
   assert.equal((await nova.read()).code, 'invalid_channel_description');
   nova.send({ type: 'create', name: '小组', description: '  项目讨论  ', password: 'test-room', request_id: 1 });

@@ -112,7 +112,7 @@ func (c *client) operate(args []js.Value) (any, error) {
 		return nil, nil
 	case "encrypt":
 		plaintext := fromJS(args[1])
-		if c.send == nil || len(plaintext) > 4096 {
+		if c.send == nil || len(plaintext) > noise.MaxMsgLen-16 {
 			return nil, errors.New("send_limit")
 		}
 		data, err := c.send.Encrypt(nil, nil, plaintext)

@@ -8,7 +8,7 @@ export type Unread = { count: number; mentioned: boolean };
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export function quoteMessage(message: Message): Quote {
-  const line = message.text.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim();
+  const line = message.text?.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim() || message.attachment?.name || '';
   let count = 0;
   for (const { index } of segmenter.segment(line)) {
     if (count++ === 48) return { author: message.sender.name, text: line.slice(0, index) + '…' };
@@ -19,6 +19,32 @@ export function quoteMessage(message: Message): Quote {
 export function appendMessage(messages: CachedMessage[], message: Message): CachedMessage[] {
   const original = message.reply_to ? messages.find(item => item.id === message.reply_to) : undefined;
   return [...messages.slice(-299), original ? { ...message, quote: quoteMessage(original) } : message];
+}
+
+const attachmentCacheLimit = 32 * 1024 * 1024;
+
+export function cacheMessage(cache: Map<string, CachedMessage[]>, message: Message) {
+  const next = new Map(cache).set(message.channel, appendMessage(cache.get(message.channel) ?? [], message));
+  if (!message.attachment?.blob) return next;
+  let remaining = attachmentCacheLimit;
+  const files = [...next.values()].flat().filter(item => item.attachment?.blob)
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  const evicted = new Set<string>();
+  for (const item of files) {
+    const size = item.attachment!.size;
+    if (size <= remaining) remaining -= size;
+    else {
+      remaining = 0;
+      evicted.add(item.id);
+    }
+  }
+  for (const [channel, messages] of next) {
+    if (messages.some(item => evicted.has(item.id))) {
+      next.set(channel, messages.map(item => evicted.has(item.id)
+        ? { ...item, attachment: { ...item.attachment!, blob: undefined } } : item));
+    }
+  }
+  return next;
 }
 
 export function updateReactions(messages: CachedMessage[], event: ReactionEvent): CachedMessage[] {

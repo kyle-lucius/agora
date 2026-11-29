@@ -9,8 +9,15 @@ export type State = {
 };
 export type HostVersion = { type: 'version'; version: string; protocol: number };
 export type Mention = { id: string; start: number; end: number };
+export type AttachmentInfo = { name: string; size: number; image_type?: string };
+export type Attachment = AttachmentInfo & { blob?: Blob };
 export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[] };
-export type Message = MessageRequest & { id: string; sender: Member; time: string; request_id?: number };
+export type Message = MessageRequest & {
+  id: string; sender: Member; time: string; request_id?: number; attachment?: Attachment;
+  queued?: boolean; offline_delivery?: boolean;
+};
+export type AttachmentStart = Omit<MessageRequest, 'type'> & { type: 'attachment_start'; attachment: AttachmentInfo };
+export type AttachmentEvent = { type: 'attachment_ready'; request_id: number } | { type: 'attachment_chunk'; data: string };
 export const reactionEmoji = ['👍', '❤️', '😂', '🎉', '😮', '😢'] as const;
 export type ReactionEmoji = (typeof reactionEmoji)[number];
 export type Reaction = {
@@ -18,7 +25,8 @@ export type Reaction = {
 };
 export type ReactionEvent = { type: 'reaction'; channel: string; id: string; reaction: Reaction; request_id?: number };
 export type ReactionRequest = { type: 'react'; channel: string; message_id: string; emoji: ReactionEmoji; active: boolean };
-export type Discovery = { type: 'discovery'; channels?: Channel[]; users?: Member[]; request_id: number };
+export type DiscoveryUser = Member & { offline?: boolean };
+export type Discovery = { type: 'discovery'; channels?: Channel[]; users?: DiscoveryUser[]; request_id: number };
 export type Bans = { type: 'bans'; channel: string; bans?: Member[]; request_id: number };
 export type ChannelNotice = {
   channel: string; name: string;
@@ -29,7 +37,7 @@ export type HostEvent = State | Message | ReactionEvent | Discovery | Bans | {
 };
 
 export type ChannelRequest =
-  | { type: 'discover'; include_private: boolean }
+  | { type: 'discover'; include_private: boolean; include_offline: boolean }
   | { type: 'open_direct'; target: string }
   | { type: 'create'; name: string; description: string; password: string }
   | { type: 'subscribe'; channel: string; password?: string }
@@ -41,7 +49,9 @@ export type ChannelRequest =
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 5;
+export const channelProtocol = 8;
+export const attachmentLimit = 5 * 1024 * 1024;
+export const attachmentChunkLimit = 44 * 1024;
 
 function versionParts(version: unknown) {
   if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
@@ -99,7 +109,7 @@ export function validateIdentity(name: string, passcode: string) {
 
 export const mentionLabel = (name: string) => '@' + name;
 
-export const draftFits = (message: MessageRequest, requestID: number, prefix = '') =>
+export const draftFits = (message: MessageRequest | AttachmentStart, requestID: number, prefix = '') =>
   utf8.encode(prefix + message.text).length <= 2048 &&
   utf8.encode(JSON.stringify({ ...message, request_id: requestID })).length <= 4096;
 
@@ -117,7 +127,10 @@ const hostErrors = new Map<string, MessageKey>([
   ['reply_unavailable', 'originalUnavailable'],
   ['channel_muted', 'channelMuted'], ['invalid_mute_duration', 'invalidMuteDuration'], ['mute_limit', 'muteLimit'],
   ['direct_unavailable', 'directUnavailable'], ['direct_limit', 'directLimit'],
+  ['direct_queue_full', 'directQueueFull'],
   ['invalid_reaction', 'invalidReaction'], ['reaction_unavailable', 'reactionUnavailable'], ['reaction_limit', 'reactionLimit'],
+  ['invalid_attachment', 'invalidAttachment'], ['attachment_too_large', 'attachmentTooLarge'],
+  ['attachment_busy', 'attachmentBusy'], ['attachment_interrupted', 'attachmentInterrupted'],
 ]);
 
 export const hostErrorKey = (code: string) => hostErrors.get(code) ?? 'hostError';

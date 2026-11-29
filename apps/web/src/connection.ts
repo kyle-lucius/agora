@@ -1,4 +1,7 @@
-import { channelProtocol, isHostOutdated, utf8, type HostEvent, type HostVersion } from './protocol.ts';
+import {
+  attachmentChunkLimit, attachmentLimit, channelProtocol, hostErrorKey, isHostOutdated, utf8,
+  type AttachmentEvent, type AttachmentStart, type HostEvent, type HostVersion,
+} from './protocol.ts';
 import { agoraVersion } from './brand';
 import { UIError, errorKey, type MessageKey } from './locales';
 
@@ -63,6 +66,9 @@ export class Connection {
   private phase: 'key' | 'handshake' | 'version' | 'ready' = 'key';
   private stopped = false;
   private timer: ReturnType<typeof setTimeout>;
+  private uploadFrame?: { id: number; finish(error?: UIError): void };
+  private fileChunks: Uint8Array<ArrayBuffer>[] = [];
+  private fileBytes = 0;
 
   constructor(address: string, fingerprint: string, private callbacks: Callbacks) {
     // Open in the page in response to the user's click so Chromium can prompt.
@@ -83,9 +89,34 @@ export class Connection {
           this.sendEncrypted({ type: 'version' });
         } else {
           const json = new TextDecoder('utf-8', { fatal: true }).decode(cryptoCall<Uint8Array<ArrayBuffer>>('decrypt', bytes));
-          const event = JSON.parse(json) as HostEvent | HostVersion;
-          if (this.phase === 'version') this.checkVersion(event);
-          else if (event.type !== 'version') this.callbacks.event(event);
+          const event = JSON.parse(json) as HostEvent | HostVersion | AttachmentEvent;
+          if (this.phase === 'version') {
+            if (event.type === 'attachment_ready' || event.type === 'attachment_chunk') throw new UIError('invalidFrame');
+            this.checkVersion(event);
+          } else if (event.type === 'attachment_ready') {
+            if (this.uploadFrame?.id === event.request_id) this.uploadFrame.finish();
+          } else if (event.type === 'attachment_chunk') {
+            const data = Uint8Array.from(atob(event.data), char => char.charCodeAt(0));
+            this.fileBytes += data.length;
+            if (!data.length || data.length > attachmentChunkLimit || this.fileBytes > attachmentLimit) throw new UIError('invalidFrame');
+            this.fileChunks.push(data);
+          } else if (event.type !== 'version') {
+            if (event.type === 'error' && this.uploadFrame && this.uploadFrame.id === event.request_id) {
+              this.uploadFrame.finish(new UIError(hostErrorKey(event.code)));
+              return;
+            }
+            if (event.type === 'message' && event.attachment) {
+              const file = event.attachment;
+              if (file.size !== this.fileBytes) throw new UIError('invalidFrame');
+              file.blob = new Blob(this.fileChunks);
+              this.fileChunks = [];
+              this.fileBytes = 0;
+              event.text ??= '';
+            } else if (this.fileBytes) {
+              throw new UIError('invalidFrame');
+            }
+            this.callbacks.event(event);
+          }
         }
       } catch (error) {
         this.fail(errorKey(error, 'protocolError'));
@@ -145,6 +176,35 @@ export class Connection {
     this.sendEncrypted(message);
   }
 
+  async sendAttachment(start: AttachmentStart, file: File, id: number, progress: (sent: number) => void) {
+    try {
+      await this.sendUploadFrame({ ...start, request_id: id }, id);
+      for (let offset = 0; offset < file.size; offset += attachmentChunkLimit) {
+        const chunk = new Uint8Array(await file.slice(offset, offset + attachmentChunkLimit).arrayBuffer());
+        await this.sendUploadFrame({ type: 'attachment_chunk', data: btoa(String.fromCharCode(...chunk)), request_id: id }, id);
+        progress(offset + chunk.length);
+      }
+      this.send({ type: 'attachment_commit', request_id: id });
+    } catch (error) {
+      if (!this.stopped && this.socket.readyState === WebSocket.OPEN) this.sendEncrypted({ type: 'attachment_abort' });
+      throw error;
+    }
+  }
+
+  private sendUploadFrame(message: object, id: number) {
+    return new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        clearTimeout(timer);
+        this.uploadFrame = undefined;
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new UIError('attachmentInterrupted')), 20_000);
+      this.uploadFrame = { id, finish };
+      try { this.send(message); } catch (error) { finish(error); }
+    });
+  }
+
   private sendEncrypted(message: object) {
     this.socket.send(cryptoCall<Uint8Array<ArrayBuffer>>('encrypt', utf8.encode(JSON.stringify(message))));
   }
@@ -153,6 +213,9 @@ export class Connection {
     if (this.stopped) return;
     this.stopped = true;
     clearTimeout(this.timer);
+    this.uploadFrame?.finish(new UIError('connectionUnavailable'));
+    this.fileChunks = [];
+    this.fileBytes = 0;
     this.socket.close();
     if (runtime.agoraCrypto) cryptoCall('reset');
   }

@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { draftFits, mentionLabel, reactionEmoji, utf8, type Member, type Mention, type MessageRequest, type ReactionEmoji } from './protocol';
+import {
+  attachmentLimit, draftFits, mentionLabel, reactionEmoji, utf8,
+  type Attachment, type AttachmentStart, type Member, type Mention, type MessageRequest, type ReactionEmoji,
+} from './protocol';
 import { updateMentions, wireMentions, type Quote, type ReplyTarget, type CachedMessage } from './messages';
 import type { Locale, MessageKey } from './locales';
 
@@ -7,6 +10,47 @@ type Translate = (key: MessageKey, values?: Record<string, string | number>) => 
 
 function QuoteText({ quote }: { quote: Quote }) {
   return <><strong>{quote.author}</strong><span>{quote.text}</span></>;
+}
+
+function fileSize(bytes: number) {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
+    ? `${Math.ceil(bytes / 1024)} KiB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function MessageAttachment({ file, t }: { file: Attachment; t: Translate }) {
+  const [urls, setURLs] = useState<{ download: string; preview?: string }>();
+  const { blob, image_type: imageType } = file;
+  useEffect(() => {
+    if (!blob) {
+      setURLs(undefined);
+      return;
+    }
+    const download = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'));
+    const preview = imageType && ['image/png', 'image/jpeg', 'image/gif'].includes(imageType)
+      ? URL.createObjectURL(blob.slice(0, blob.size, imageType)) : undefined;
+    setURLs({ download, preview });
+    return () => {
+      URL.revokeObjectURL(download);
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [blob, imageType]);
+
+  return <div className="message-attachment">
+    {blob && urls?.preview && <img src={urls.preview} alt={t('attachmentPreview', { name: file.name })} loading="lazy" />}
+    <div className="attachment-card">
+      <div className="attachment-details">
+        <strong className="copyable">{file.name}</strong>
+        <small>{blob ? fileSize(file.size) : t('attachmentUnavailable')}</small>
+      </div>
+      {blob && urls && <a href={urls.download} download={file.name} className="attachment-download"
+        aria-label={t('downloadAttachment', { name: file.name })} title={t('downloadAttachment', { name: file.name })}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3v12m-4-4 4 4 4-4M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+        </svg>
+      </a>}
+    </div>
+  </div>;
 }
 
 function messageText(message: CachedMessage, self: string): ReactNode {
@@ -117,22 +161,31 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
       {message.reply_to && (onJump && message.quote ?
         <button type="button" className="message-quote" onClick={onJump}><QuoteText quote={message.quote} /></button> :
         <div className="message-quote">{message.quote ? <QuoteText quote={message.quote} /> : t('originalUnavailable')}</div>)}
-      <p className="copyable">{messageText(message, self)}</p>
-      <time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
+      {message.text && <p className="copyable">{messageText(message, self)}</p>}
+      {message.attachment && <MessageAttachment file={message.attachment} t={t} />}
+      <div className="message-meta">
+        {message.queued && <small>{t('directQueued')}</small>}
+        <time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
+      </div>
     </div>
     <MessageReactions message={message} ownMessage={ownMessage} t={t} choose={choose} disabled={disabled} />
   </article>;
 }
 
-export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, unavailable, t, send }: {
+export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, t, send, upload }: {
   channel: string; members: Member[]; requestID: number; reply: ReplyTarget | null;
-  cancelReply(): void; busy: boolean; muted: boolean; unavailable: boolean; t: Translate; send(message: MessageRequest, accepted: () => void): void;
+  cancelReply(): void; busy: boolean; muted: boolean; t: Translate; send(message: MessageRequest, accepted: () => void): void;
+  upload(message: AttachmentStart, file: File, progress: (sent: number) => void, accepted: () => void, failed: () => void): void;
 }) {
   const [text, setText] = useState('');
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [caret, setCaret] = useState<number | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [choice, setChoice] = useState(0);
+  const [file, setFile] = useState<File | null>(null);
+  const [sentBytes, setSentBytes] = useState<number | null>(null);
+  const [fileError, setFileError] = useState<MessageKey>();
+  const pickFile = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nextCaret = useRef<number | null>(null);
   const optionsId = useId();
@@ -162,7 +215,11 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const request: MessageRequest = { type: 'message', channel, text };
   if (reply) request.reply_to = reply.id;
   if (mentions.length) request.mentions = wireMentions(text, mentions);
-  const validDraft = draftFits(request, requestID, reply ? replyLabel + ' ' : '');
+  const attachment: AttachmentStart | null = file && {
+    ...request, type: 'attachment_start', attachment: { name: file.name, size: file.size },
+  };
+  const validDraft = draftFits(attachment ?? request, requestID, reply ? replyLabel + ' ' : '');
+  const canSend = !busy && !muted && Boolean(file || text.trim()) && validDraft;
 
   function select(member: Member) {
     if (caret === null) return;
@@ -186,13 +243,22 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || muted || unavailable || !text.trim() || !validDraft) return;
-    send(request, () => {
+    if (!canSend) return;
+    const accepted = () => {
       setText('');
       setMentions([]);
       setCaret(null);
+      setFile(null);
+      setSentBytes(null);
+      setFileError(undefined);
       cancelReply();
-    });
+    };
+    if (file && attachment) {
+      setSentBytes(0);
+      upload(attachment, file, setSentBytes, accepted, () => setSentBytes(null));
+    } else {
+      send(request, accepted);
+    }
   }
 
   function updateCaret(field: HTMLInputElement) {
@@ -212,6 +278,40 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
           </svg>
         </button>
       </div>}
+      {file && <div className="composer-attachment">
+        <div className="composer-attachment-info">
+          <strong className="copyable">{file.name}</strong><small>{fileSize(file.size)}</small>
+          {sentBytes !== null && <progress aria-label={t('sendingAttachment')} max={file.size || 1} value={sentBytes} />}
+        </div>
+        <button type="button" className="dialog-close" aria-label={t('removeAttachment')} title={t('removeAttachment')}
+          disabled={busy} onClick={() => setFile(null)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="m6 6 12 12M6 18 18 6" />
+          </svg>
+        </button>
+      </div>}
+      <input ref={pickFile} type="file" hidden onChange={event => {
+        const field = event.currentTarget;
+        const selectedFile = field.files?.[0];
+        field.value = '';
+        if (!selectedFile) return;
+        if (selectedFile.size > attachmentLimit) {
+          setFileError('attachmentTooLarge');
+        } else if (utf8.encode(selectedFile.name).length > 255) {
+          setFileError('invalidAttachment');
+        } else {
+          setFile(selectedFile);
+          setFileError(undefined);
+          input.current?.focus();
+        }
+      }} />
+      <button type="button" className="quiet square-action attachment-trigger"
+        disabled={busy || muted} aria-label={t('attachFile')} title={t('attachFile')}
+        onClick={() => pickFile.current?.click()}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 13a4 4 0 0 0 5.7.3l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4.7a4 4 0 0 0-5.7-.3l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7" />
+        </svg>
+      </button>
       <div className={`composer-input${reply ? ' with-reply-mention' : ''}`}>
         {reply && <span className="composer-reply-mention" id={replyMentionId} title={replyLabel}>{replyLabel}</span>}
         <input ref={input} aria-label={t('message')} placeholder={t('writeMessage')} autoComplete="off"
@@ -257,12 +357,13 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
         </ul>}
       </div>
       <button type="submit" className="primary square-action" aria-label={t('sendMessage')} title={t('sendMessage')}
-        disabled={busy || muted || unavailable || !text.trim() || !validDraft}>
+        disabled={!canSend}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />
         </svg>
       </button>
     </form>
+    {fileError && <small className="chat-error error" role="alert">{t(fileError)}</small>}
     {!validDraft && <small className="chat-error error" role="status">{t('messageTooLong')}</small>}
   </>;
 }

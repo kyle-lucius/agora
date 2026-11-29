@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `1.5`.
+Agora uses `MAJ.MIN` release versions. The current release is `1.6`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -35,7 +35,7 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora uses channel protocol 5. Before login, the web client checks the Host
+Agora uses channel protocol 8. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
@@ -43,9 +43,13 @@ subscribed throughout the connection. The sidebar lists subscribed channels.
 Open channel discovery from the add button to browse public channels or include
 private channels. Switching between subscriptions leaves membership intact.
 
-The Users tab in Discover lists online users. Selecting someone immediately
+The Users tab in Discover lists online users and can also show up to 96
+recently disconnected identities from the current Host session. Selecting someone immediately
 opens a private chat in your sidebar. The other person sees the entry after
-the first message arrives. Both participants must be online to exchange messages.
+the first message arrives. Messages and attachments sent to a disconnected
+identity are queued in Host memory and delivered when that identity signs in
+again. Each recipient can have up to 16 pending messages and 10 MiB of
+attachments. Restarting Host clears pending messages.
 
 Custom channels can be managed by their current owner. Ownership follows
 subscription order when the owner leaves, and a departure that reduces a
@@ -83,3 +87,8 @@ verify the complete fingerprint with the Host operator.
 Message reactions work in channels and private chats. Only the message author
 receives the usernames and identity codes behind each count. The Host retains
 bounded reaction metadata for recent live messages without storing message text.
+
+Use the link button to attach one file per message, up to 5 MiB. PNG, JPEG,
+and GIF images within the preview size limits can be viewed in the chat.
+Attachments are held in memory by the recipient’s tab and, while waiting for
+offline delivery, by the Host.
