@@ -18,7 +18,8 @@ export function useLanguage(page: 'joinChat' | 'downloadHost', unread = 0) {
     try { localStorage.setItem(storageKey, locale); } catch { /* Storage may be disabled. */ }
   }, [locale]);
   useEffect(() => {
-    document.title = (unread ? `(${unread}) ` : '') + 'Agora · ' + translate(locale, page);
+    const pageTitle = translate(locale, page);
+    document.title = (unread ? `(${unread}) ` : '') + 'Agora' + (pageTitle && ' · ' + pageTitle);
   }, [locale, page, unread]);
   return {
     locale, setLocale,
@@ -48,17 +49,17 @@ export function LanguageSelect({ locale, change }: { locale: Locale; change(loca
       }
     }}>
     <button ref={trigger} type="button" className="square-action header-picker-trigger language-trigger"
-      aria-label={label} title={label} aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}>
+      aria-label={label || 'Language'} title={label || undefined} aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         <ellipse cx="12" cy="12" rx="4" ry="9" />
         <path d="M3 12h18" />
       </svg>
     </button>
-    <div id={menuId} className="header-picker-panel language-options" role="group" aria-label={label} hidden={!open}>
+    <div id={menuId} className="header-picker-panel language-options" role="group" aria-label={label || 'Language'} hidden={!open}>
       {languages.map(({ id, flag, label }) => <button key={id} type="button" lang={id} aria-pressed={locale === id}
         onClick={() => { change(id); close(); }}>
-        <span aria-hidden="true">{flag}</span>{label}
+        {flag && <span aria-hidden="true">{flag}</span>}{label}
       </button>)}
     </div>
   </div>;

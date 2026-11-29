@@ -165,7 +165,9 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
       {message.attachment && <MessageAttachment file={message.attachment} t={t} />}
       <div className="message-meta">
         {message.queued && <small>{t('directQueued')}</small>}
-        <time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
+        <time dateTime={message.time}><span className="copyable">
+          {new Date(message.time).toLocaleTimeString(locale === 'ccXH' ? 'zh-CN' : locale, { hour: '2-digit', minute: '2-digit' })}
+        </span></time>
       </div>
     </div>
     <MessageReactions message={message} ownMessage={ownMessage} t={t} choose={choose} disabled={disabled} />

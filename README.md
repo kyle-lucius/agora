@@ -20,6 +20,12 @@ The build also bundles the Noto Sans web fonts and their OFL licenses under
 Commit the staged site files along with the source when publishing through the
 existing GitHub Pages branch/root configuration for `/agora/`.
 
+After editing Simplified Chinese translations, regenerate the Cglish
+dictionary with `uv run scripts/generate-cglish.py`. Add `--check` to verify it
+without writing. The script preserves punctuation, placeholders, and existing
+Latin text. It keeps the `y` and `w` of written Pinyin lowercase and uses
+U+E000–U+E003 for tones 1–4 and `※` for neutral tone.
+
 - `/agora/` verifies the Host's eight-character fingerprint code before login.
   Enter an IP address with an optional port. Both the web client and Host default
   to port `6766`. Put IPv6 addresses in brackets when supplying a port.

@@ -3,6 +3,12 @@
 @import "@fontsource-variable/noto-sans-hk";
 @import "@fontsource-variable/noto-sans-mono";
 
+@font-face {
+  font-family: "Cglish";
+  src: url("./fonts/Cglish.woff2") format("woff2");
+  font-display: swap;
+}
+
 [data-accent="blue"] { --palette: #126bbb; --palette-light: #8ac9ff; }
 [data-accent="teal"] { --palette: #08786c; --palette-light: #70ded0; }
 [data-accent="violet"] { --palette: #6c46b7; --palette-light: #c5abff; }
@@ -92,6 +98,10 @@
 }
 
 :root:lang(zh-HK) { --font-han: "Noto Sans HK Variable", "Noto Sans SC Variable"; }
+:root[lang="ccXH"] {
+  font-family: "Cglish", "Noto Sans Variable", var(--font-han), system-ui, sans-serif;
+  --font-mono: "Cglish", "Noto Sans Mono Variable", ui-monospace, monospace;
+}
 * { box-sizing: border-box; }
 body { margin: 0; }
 
@@ -121,7 +131,7 @@ body { margin: 0; }
 }
 
 a { color: var(--accent-ink); text-decoration: none; }
-button, input, textarea { font: inherit; }
+button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 :focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }

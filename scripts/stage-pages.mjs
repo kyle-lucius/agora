@@ -5,6 +5,7 @@ await mkdir(fontLicenses, { recursive: true });
 for (const font of ['noto-sans', 'noto-sans-sc', 'noto-sans-hk', 'noto-sans-mono']) {
   await copyFile(`node_modules/@fontsource-variable/${font}/LICENSE`, `${fontLicenses}/${font}.txt`);
 }
+await copyFile('apps/web/src/fonts/Cglish-OFL.txt', `${fontLicenses}/Cglish.txt`);
 
 // The existing Pages source is the repository root.
 await mkdir('host', { recursive: true });
