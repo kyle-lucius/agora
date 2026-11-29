@@ -1,8 +1,8 @@
-import { utf8, type Mention, type Message, type State } from './protocol.ts';
+import { utf8, type Mention, type Message, type Reaction, type ReactionEmoji, type ReactionEvent, type State } from './protocol.ts';
 
 export type Quote = { author: string; text: string };
 export type ReplyTarget = { id: string; quote: Quote };
-export type CachedMessage = Message & { quote?: Quote };
+export type CachedMessage = Message & { quote?: Quote; reactions?: Partial<Record<ReactionEmoji, Reaction>> };
 export type Unread = { count: number; mentioned: boolean };
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -19,6 +19,19 @@ export function quoteMessage(message: Message): Quote {
 export function appendMessage(messages: CachedMessage[], message: Message): CachedMessage[] {
   const original = message.reply_to ? messages.find(item => item.id === message.reply_to) : undefined;
   return [...messages.slice(-299), original ? { ...message, quote: quoteMessage(original) } : message];
+}
+
+export function updateReactions(messages: CachedMessage[], event: ReactionEvent): CachedMessage[] {
+  const index = messages.findIndex(message => message.id === event.id);
+  if (index === -1) return messages;
+  const message = messages[index];
+  const reactions = { ...message.reactions };
+  const { emoji, count } = event.reaction;
+  if (count > 0) reactions[emoji] = event.reaction;
+  else delete reactions[emoji];
+  const updated = messages.slice();
+  updated[index] = { ...message, reactions };
+  return updated;
 }
 
 export function appendUnread(unread: Map<string, Unread>, message: Message, state: State, foreground: boolean) {

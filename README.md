@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current version is `1.1`.
+Agora uses `MAJ.MIN` release versions. The current release is `1.5`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -35,26 +35,32 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora 1.1 uses channel protocol 3 and advertises optional message features.
-Use the matching 1.1 Web client and Host for replies and mentions.
+Agora uses channel protocol 4. Before login, the web client checks the Host
+version over the encrypted connection and requires a Host at least as new
+as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
 subscribed throughout the connection. The sidebar lists subscribed channels.
 Open channel discovery from the add button to browse public channels or include
 private channels. Switching between subscriptions leaves membership intact.
+
+The Users tab in Discover lists online users. Selecting someone immediately
+opens a private chat in your sidebar. The other person sees the entry after
+the first message arrives. Both participants must be online to exchange messages.
 
 Custom channels can be managed by their current owner. Ownership follows
 subscription order when the owner leaves, and a departure that reduces a
 channel to one member dissolves it. Changing a password can preserve existing
 subscriptions or require everyone except the owner to subscribe again. The
 browser keeps a bounded live message list per subscription in page memory.
+The owner can transfer control from the members dialog or mute a member for
+1, 5, 15, or 60 minutes. Mutes expire automatically or can be lifted early.
 
 Replies carry only the original message ID. The browser creates a single-line
 excerpt of up to 48 graphemes from its own cache and retains it with the reply.
 An unavailable original is labeled accordingly. Mentions bind selected text to
 a member's identity and are validated by Host at send time. Channel unread
 counts and mention markers, plus the total in the tab title, are local to the
-page and clear when the channel is viewed in the foreground. Older Hosts
-continue to support plain messages and client-side unread counts.
+page and clear when the channel is viewed in the foreground.
 
 ## Identity and transport
 
@@ -72,3 +78,7 @@ The 0.3 code review removed the unused plaintext WebSocket echo endpoint.
 The eight-character Host fingerprint is 40 bits, and public identity values
 permit offline guesses of weak passcodes. Use a long, dedicated passcode and
 verify the complete fingerprint with the Host operator.
+
+Message reactions work in channels and private chats. Only the message author
+receives the usernames and identity codes behind each count. The Host retains
+bounded reaction metadata for recent live messages without storing message text.

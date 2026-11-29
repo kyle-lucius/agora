@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Brand, home } from './brand';
+import { agoraVersion, Brand, home } from './brand';
 import { Connection, warmCrypto } from './connection';
-import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog } from './channels';
+import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
-  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type State } from './protocol';
+  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest,
+  type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
-import { appendMessage, appendUnread, quoteMessage, type CachedMessage, type ReplyTarget, type Unread } from './messages';
+import { appendMessage, appendUnread, quoteMessage, updateReactions, type CachedMessage, type ReplyTarget, type Unread } from './messages';
 import './style.css';
 
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
-type Response = State | Discovery | Bans | Message;
+type Response = State | Discovery | Bans | Message | ReactionEvent;
 const emptyMessages: CachedMessage[] = [];
 
 function isForeground() {
@@ -46,6 +47,7 @@ function App() {
   const [passcode, setPasscode] = useState('');
   const [challenge, setChallenge] = useState('');
   const [error, setError] = useState<MessageKey | ''>('');
+  const [hostVersion, setHostVersion] = useState<string>();
   const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, CachedMessage[]>());
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -58,7 +60,7 @@ function App() {
   const stream = useRef<HTMLDivElement>(null);
   const followMessages = useRef(true);
 
-  function disconnect(message: MessageKey | '' = '') {
+  function disconnect(message: MessageKey | '' = '', version?: string) {
     connection.current?.close();
     connection.current = null;
     current.current = null;
@@ -75,6 +77,7 @@ function App() {
     setChallenge('');
     setPhase('address');
     setError(message);
+    setHostVersion(version);
     goToChat(false);
   }
 
@@ -119,6 +122,14 @@ function App() {
         setUnread(old => appendUnread(old, event, session, foreground));
       }
     }
+    if (event.type === 'reaction') {
+      setMessagesByChannel(old => {
+        const cached = old.get(event.channel);
+        if (!cached) return old;
+        const updated = updateReactions(cached, event);
+        return updated === cached ? old : new Map(old).set(event.channel, updated);
+      });
+    }
     if (event.type === 'state') {
       if (event.protocol !== channelProtocol) {
         disconnect('incompatibleProtocol');
@@ -127,6 +138,9 @@ function App() {
       const previous = current.current;
       current.current = event;
       setOnline(event);
+      if (!event.members.some(member => member.id === event.self && member.muted)) {
+        setError(message => message === 'channelMuted' ? '' : message);
+      }
       const notices = event.notices;
       if (notices?.length) setNotices(queued => [...queued, ...notices]);
       if (!previous) {
@@ -241,7 +255,7 @@ function App() {
     }
   }
 
-  function request(input: ChannelRequest | MessageRequest, complete?: (event: Response) => void) {
+  function request(input: ChannelRequest | MessageRequest | ReactionRequest, complete?: (event: Response) => void) {
     const id = requestId.current = (requestId.current % 0xffffffff) + 1;
     if (!send({ ...input, request_id: id })) return false;
     pending.current = { id, complete };
@@ -254,10 +268,11 @@ function App() {
     setDialog(next);
   }
 
-  function discover(includePrivate: boolean) {
+  function discover(includePrivate: boolean, tab: DiscoveryTab = 'channels') {
     if (request({ type: 'discover', include_private: includePrivate }, event => {
-      if (event.type === 'discovery') setDialog({ kind: 'discover', includePrivate, channels: event.channels ?? [] });
-    })) setDialog({ kind: 'discover', includePrivate, channels: [] });
+      if (event.type === 'discovery') setDialog(open => open?.kind === 'discover'
+        ? { ...open, channels: event.channels ?? [], users: event.users ?? [] } : open);
+    })) setDialog({ kind: 'discover', includePrivate, tab, channels: [], users: [] });
   }
 
   function listBans(channelId: string) {
@@ -310,7 +325,9 @@ function App() {
           <button className="primary" onClick={takeOver}>{t('confirmTakeover')}</button></>}
         {(phase === 'connecting' || phase === 'authenticating') && <p role="status">{t(phase)}</p>}
         {phase !== 'address' && <button className="quiet" onClick={() => disconnect()}>{t('cancel')}</button>}
-        {error && <p className="error" role="alert">{t(error)}</p>}
+        {error && <p className="error" role="alert">{t(error, { host: hostVersion ?? '', web: agoraVersion })}</p>}
+        {(error === 'hostOutdated' || error === 'hostVersionUnavailable') &&
+          <a className="primary" href={home + 'host/'}>{t('downloadHost')}</a>}
       </main>
       <footer className="entry-footer">{t('footer')}</footer>
     </div>;
@@ -319,7 +336,6 @@ function App() {
   const active = online.channels.find(channel => channel.id === online.channel);
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
-  const features = online.message_features === true;
   const visibleMessageIds = new Set(messages.map(message => message.id));
 
   function jumpToMessage(id: string) {
@@ -334,10 +350,10 @@ function App() {
     style={sidebarWidth === undefined ? undefined : { '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
     <aside className="sidebar" ref={sidebar}>
       <header><Brand linked={false} /><div className="header-actions">
-        <button className="icon-button" aria-label={t('addChannel')} title={t('addChannel')} disabled={busy} onClick={() => showDialog({ kind: 'add' })}>＋</button>
+        <button className="icon-button" aria-label={t('addChat')} title={t('addChat')} disabled={busy} onClick={() => showDialog({ kind: 'add' })}>＋</button>
       </div></header>
-      <nav aria-label={t('channels')}>
-        <p className="list-title">{t('channels')}</p>
+      <nav aria-label={t('chats')}>
+        <p className="list-title">{t('chats')}</p>
         {online.channels.map(channel => <button key={channel.id} className={`channel ${channel.id === online.channel ? 'selected' : ''}`}
           aria-current={channel.id === online.channel ? 'true' : undefined} disabled={busy}
           onClick={() => { if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
@@ -348,7 +364,7 @@ function App() {
           )}>
             {unread.get(channel.id)?.mentioned && '@ '}{unread.get(channel.id)?.count}
           </span>}
-          <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>
+          {!channel.direct_peer && <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>}
         </button>)}
       </nav>
       <div className="account"><span className="avatar personal">{self?.name.slice(0, 1)}</span><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
@@ -382,13 +398,15 @@ function App() {
     <main className="conversation">
       <header className="chat-header">
         <div className="channel-label"><strong>{active && channelTitle(active, t)}</strong>
-          <button className="member-link" disabled={busy} onClick={() => showDialog({ kind: 'members', channelId: online.channel })}>
+          {active?.direct_peer ? <small><span className="copyable">{active.direct_peer.word}</span>
+            {' · '}{t(active.count > 1 ? 'userOnline' : 'userOffline')}</small> :
+            <button className="member-link" disabled={busy} onClick={() => showDialog({ kind: 'members', channelId: online.channel })}>
             {t('online', { count: online.members.length })}
-          </button>
+          </button>}
         </div>
         <div className="header-actions chat-actions">
           {ownsActive && <button className="quiet" disabled={busy} onClick={() => showDialog({ kind: 'settings', channelId: online.channel })}>{t('manageChannel')}</button>}
-          {active && active.id !== 'lobby' && <button className="quiet danger-text" disabled={busy}
+          {active && active.id !== 'lobby' && !active.direct_peer && <button className="quiet danger-text" disabled={busy}
             onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>{t('leaveChannel')}</button>}
           <LanguageSelect locale={locale} change={setLocale} />
         </div>
@@ -399,18 +417,22 @@ function App() {
           followMessages.current = scrollHeight - scrollTop - clientHeight <= 24;
         }}>
         <div className="chat-notice">{t('history')}</div>
-        {messages.map((message, index) => <MessageBubble key={message.id ?? `legacy-${index}`}
-          message={message} self={online.self} locale={locale} t={t}
-          onReply={features && message.id && !busy ? () => setReply({ id: message.id!, quote: quoteMessage(message) }) : undefined}
-          onJump={message.reply_to && visibleMessageIds.has(message.reply_to) ? () => jumpToMessage(message.reply_to!) : undefined} />)}
+        {messages.map(message => {
+          const { id, reply_to: originalId } = message;
+          return <MessageBubble key={id} busy={busy}
+            message={message} self={online.self} locale={locale} t={t}
+            reactionsDisabled={Boolean(self?.muted || (active?.direct_peer && active.count < 2))}
+            onReply={() => setReply({ id, quote: quoteMessage(message) })}
+            onReact={(emoji, active) => request({ type: 'react', channel: online.channel, message_id: id, emoji, active })}
+            onJump={originalId && visibleMessageIds.has(originalId) ? () => jumpToMessage(originalId) : undefined} />;
+        })}
       </div>
-      {error && !dialog && <div className="chat-error error" role="alert">{t(error)}</div>}
-      <Composer key={online.channel} channel={online.channel} members={online.members} features={features}
+      {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
+      {self?.muted && <p className="chat-error muted composer-muted" role="status">{t('channelMuted')}</p>}
+      <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
+        unavailable={Boolean(active?.direct_peer && active.count < 2)}
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
-        send={(message, accepted) => {
-          if (features) request(message, accepted);
-          else if (send(message)) accepted();
-        }} />
+        send={request} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans}

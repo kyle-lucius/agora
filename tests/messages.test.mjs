@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions } from '../apps/web/src/messages.ts';
+import { isHostOutdated } from '../apps/web/src/protocol.ts';
 
 function message(id, text, fields = {}) {
   return { type: 'message', channel: 'group', sender: { id: 'author', name: 'Ada', word: 'ABCD-EFGH' }, id, text, ...fields };
 }
+
+test('the minimum Host version compares major and minor numbers independently', () => {
+  assert.equal(isHostOutdated('1.1', '1.2'), true);
+  assert.equal(isHostOutdated('1.2', '1.2'), false);
+  assert.equal(isHostOutdated('1.10', '1.2'), false);
+  assert.equal(isHostOutdated('1.99', '2.0'), true);
+  assert.equal(isHostOutdated('2.0', '1.99'), false);
+  assert.throws(() => isHostOutdated(undefined, '1.2'), { message: 'protocolError' });
+});
 
 test('reply excerpts collapse whitespace and truncate by visible characters', () => {
   assert.deepEqual(quoteMessage(message('1', '  今天\n\n 开会\t 好吗  ')), { author: 'Ada', text: '今天 开会 好吗' });

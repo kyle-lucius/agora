@@ -1,4 +1,5 @@
-import { channelProtocol, utf8, type HostEvent } from './protocol.ts';
+import { channelProtocol, isHostOutdated, utf8, type HostEvent, type HostVersion } from './protocol.ts';
+import { agoraVersion } from './brand';
 import { UIError, errorKey, type MessageKey } from './locales';
 
 type CryptoResult = { value: unknown; error?: string };
@@ -54,12 +55,12 @@ export function warmCrypto() {
 type Callbacks = {
   verified(): void;
   event(value: HostEvent): void;
-  closed(message: MessageKey): void;
+  closed(message: MessageKey, hostVersion?: string): void;
 };
 
 export class Connection {
   private socket: WebSocket;
-  private phase: 'key' | 'handshake' | 'ready' = 'key';
+  private phase: 'key' | 'handshake' | 'version' | 'ready' = 'key';
   private stopped = false;
   private timer: ReturnType<typeof setTimeout>;
 
@@ -78,13 +79,13 @@ export class Connection {
           this.socket.send(cryptoCall<Uint8Array<ArrayBuffer>>('start', bytes, fingerprint));
         } else if (this.phase === 'handshake') {
           cryptoCall('finish', bytes);
-          this.phase = 'ready';
-          clearTimeout(this.timer);
-          this.timer = setTimeout(() => this.fail('authTimeout'), 30_000);
-          this.callbacks.verified();
+          this.phase = 'version';
+          this.sendEncrypted({ type: 'version' });
         } else {
           const json = new TextDecoder('utf-8', { fatal: true }).decode(cryptoCall<Uint8Array<ArrayBuffer>>('decrypt', bytes));
-          this.callbacks.event(JSON.parse(json) as HostEvent);
+          const event = JSON.parse(json) as HostEvent | HostVersion;
+          if (this.phase === 'version') this.checkVersion(event);
+          else if (event.type !== 'version') this.callbacks.event(event);
         }
       } catch (error) {
         this.fail(errorKey(error, 'protocolError'));
@@ -94,6 +95,27 @@ export class Connection {
     this.socket.onclose = () => this.fail(
       this.phase === 'ready' ? 'connectionClosed' : 'handshakeClosed',
     );
+  }
+
+  private checkVersion(event: HostEvent | HostVersion) {
+    // Released Hosts before version checks reject this pre-login request.
+    if (event.type === 'error' && event.code === 'hello_required') {
+      this.fail('hostVersionUnavailable');
+      return;
+    }
+    if (event.type !== 'version') throw new UIError('protocolError');
+    if (isHostOutdated(event.version, agoraVersion)) {
+      this.fail('hostOutdated', event.version);
+      return;
+    }
+    if (event.protocol !== channelProtocol) {
+      this.fail('incompatibleProtocol');
+      return;
+    }
+    this.phase = 'ready';
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.fail('authTimeout'), 30_000);
+    this.callbacks.verified();
   }
 
   authenticate(name: string, passcode: string) {
@@ -120,6 +142,10 @@ export class Connection {
     if (this.stopped || this.phase !== 'ready' || this.socket.readyState !== WebSocket.OPEN) {
       throw new UIError('connectionUnavailable');
     }
+    this.sendEncrypted(message);
+  }
+
+  private sendEncrypted(message: object) {
     this.socket.send(cryptoCall<Uint8Array<ArrayBuffer>>('encrypt', utf8.encode(JSON.stringify(message))));
   }
 
@@ -131,9 +157,9 @@ export class Connection {
     if (runtime.agoraCrypto) cryptoCall('reset');
   }
 
-  private fail(message: MessageKey) {
+  private fail(message: MessageKey, hostVersion?: string) {
     if (this.stopped) return;
     this.close();
-    this.callbacks.closed(message);
+    this.callbacks.closed(message, hostVersion);
   }
 }

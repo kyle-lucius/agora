@@ -8,11 +8,15 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
+import { channelProtocol } from '../apps/web/src/protocol.ts';
+
 const utf8 = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
 const run = promisify(execFile);
+const webVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  .version.split('.').slice(0, 2).join('.');
 
-test('browser WASM interoperates with Agora Host channel protocol 3', { timeout: 60_000 }, async t => {
+test('browser WASM interoperates with Agora Host channel protocol', { timeout: 60_000 }, async t => {
   await import('../apps/web/public/crypto/wasm_exec.js');
   const bytes = await readFile(new URL('../apps/web/public/crypto/agora.wasm', import.meta.url));
   async function engine() {
@@ -81,17 +85,18 @@ test('browser WASM interoperates with Agora Host channel protocol 3', { timeout:
     if (rejectWrongPin) assert.throws(() => crypto('start', key, wrongPin), /fingerprint_mismatch/);
     socket.send(crypto('start', key, pin));
     crypto('finish', await frame());
-    crypto('derive', name, utf8.encode('local test passcode only'));
     const send = value => socket.send(crypto('encrypt', utf8.encode(JSON.stringify(value))));
     const read = async () => JSON.parse(decode.decode(crypto('decrypt', await frame())));
-    send({ type: 'hello', protocol: 3, ...crypto('proof', '') });
+    send({ type: 'version' });
+    assert.deepEqual(await read(), { type: 'version', version: webVersion, protocol: channelProtocol });
+    crypto('derive', name, utf8.encode('local test passcode only'));
+    send({ type: 'hello', protocol: channelProtocol, ...crypto('proof', '') });
     return { crypto, socket, send, read };
   }
 
   const nova = await connect('Nova', true);
   const first = await nova.read();
-  assert.equal(first.protocol, 3);
-  assert.equal(first.message_features, true);
+  assert.equal(first.protocol, channelProtocol);
   assert.equal(first.channel, 'lobby');
   assert.match(first.members[0].word, /^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
   const lin = await connect('Lin');
@@ -106,7 +111,11 @@ test('browser WASM interoperates with Agora Host channel protocol 3', { timeout:
   assert.deepEqual(group.channels.map(channel => channel.id), ['lobby', group.channel]);
   assert.equal(group.channels[1].owner, first.self);
   lin.send({ type: 'discover', request_id: 2 });
-  assert.deepEqual(await lin.read(), { type: 'discovery', request_id: 2 });
+  const publicDiscovery = await lin.read();
+  assert.equal(publicDiscovery.type, 'discovery');
+  assert.equal(publicDiscovery.request_id, 2);
+  assert.equal(publicDiscovery.channels, undefined);
+  assert.deepEqual(publicDiscovery.users.map(user => user.id).sort(), [first.self, linState.self].sort());
   lin.send({ type: 'discover', include_private: true, request_id: 3 });
   const discovery = await lin.read();
   assert.equal(discovery.request_id, 3);
@@ -130,6 +139,23 @@ test('browser WASM interoperates with Agora Host channel protocol 3', { timeout:
   const original = await nova.read();
   assert.equal(original.text, '你好，Lin！');
   assert.equal((await lin.read()).id, original.id);
+  const react = { type: 'react', channel: group.channel, message_id: original.id, emoji: '👍', active: true, request_id: 15 };
+  lin.send(react);
+  assert.deepEqual((await nova.read()).reaction, {
+    emoji: '👍', count: 1, own: false, people: [{ name: 'Lin', word: linState.members.find(member => member.id === linState.self).word }],
+  });
+  assert.deepEqual(await lin.read(), {
+    type: 'reaction', channel: group.channel, id: original.id, request_id: 15,
+    reaction: { emoji: '👍', count: 1, own: true },
+  });
+  lin.send(react);
+  assert.equal((await lin.read()).reaction.count, 1);
+  nova.send({ ...react, emoji: '🎉' });
+  assert.equal((await nova.read()).reaction.own, true);
+  assert.deepEqual((await lin.read()).reaction, { emoji: '🎉', count: 1, own: false });
+  lin.send({ ...react, active: false });
+  assert.deepEqual((await nova.read()).reaction, { emoji: '👍', count: 0, own: false });
+  assert.equal((await lin.read()).reaction.own, false);
   const mention = { id: linState.self, start: utf8.encode('好，').length, end: utf8.encode('好，@Lin').length };
   const reply = { type: 'message', channel: group.channel, text: '好，@Lin', reply_to: original.id, mentions: [mention], request_id: 6 };
   nova.send({ ...reply, reply_to: 'lobby:1' });
@@ -154,11 +180,15 @@ test('browser WASM interoperates with Agora Host channel protocol 3', { timeout:
   assert.equal(reset.channels.length, 1);
   const notice = code => [{ channel: group.channel, name: '新小组', code }];
   assert.deepEqual(reset.notices, notice('password_reset'));
+  lin.send(react);
+  assert.equal((await lin.read()).code, 'not_subscribed');
   lin.send({ type: 'subscribe', channel: group.channel, password: 'new-room' });
   assert.equal((await nova.read()).members.length, 2);
   const subscribed = await lin.read();
   assert.equal(subscribed.channel, group.channel);
   assert.equal(subscribed.notices, undefined);
+  lin.send(react);
+  assert.equal((await lin.read()).code, 'reaction_unavailable');
   const third = await connect('Sam');
   await third.read();
   await nova.read();
@@ -194,7 +224,7 @@ test('browser WASM interoperates with Agora Host channel protocol 3', { timeout:
   const replacement = await connect('Nova');
   const { code, protocol, challenge } = await replacement.read();
   assert.equal(code, 'identity_in_use');
-  assert.equal(protocol, 3);
+  assert.equal(protocol, channelProtocol);
   const oldClosed = once(nova.socket, 'close', { signal });
   replacement.send({ type: 'takeover', challenge, ...replacement.crypto('proof', challenge) });
   const after = await replacement.read();

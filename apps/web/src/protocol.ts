@@ -1,36 +1,62 @@
 import { UIError, type MessageKey } from './locales.ts';
 
 export type Member = { id: string; name: string; word: string };
-export type Channel = { id: string; name: string; description?: string; locked: boolean; count: number; owner?: string };
+export type ChannelMember = Member & { muted?: boolean };
+export type Channel = { id: string; name?: string; description?: string; locked: boolean; count: number; owner?: string; direct_peer?: Member };
 export type State = {
   type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
-  members: Member[]; request_id?: number; notices?: ChannelNotice[]; message_features?: boolean;
+  members: ChannelMember[]; request_id?: number; notices?: ChannelNotice[];
 };
+export type HostVersion = { type: 'version'; version: string; protocol: number };
 export type Mention = { id: string; start: number; end: number };
 export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[] };
-export type Message = MessageRequest & { id?: string; sender: Member; time: string; request_id?: number };
-export type Discovery = { type: 'discovery'; channels?: Channel[]; request_id: number };
+export type Message = MessageRequest & { id: string; sender: Member; time: string; request_id?: number };
+export const reactionEmoji = ['👍', '❤️', '😂', '🎉', '😮', '😢'] as const;
+export type ReactionEmoji = (typeof reactionEmoji)[number];
+export type Reaction = {
+  emoji: ReactionEmoji; count: number; own: boolean; people?: Pick<Member, 'name' | 'word'>[];
+};
+export type ReactionEvent = { type: 'reaction'; channel: string; id: string; reaction: Reaction; request_id?: number };
+export type ReactionRequest = { type: 'react'; channel: string; message_id: string; emoji: ReactionEmoji; active: boolean };
+export type Discovery = { type: 'discovery'; channels?: Channel[]; users?: Member[]; request_id: number };
 export type Bans = { type: 'bans'; channel: string; bans?: Member[]; request_id: number };
 export type ChannelNotice = {
   channel: string; name: string;
-  code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed';
+  code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed' | 'ownership_transferred' | 'muted' | 'unmuted';
 };
-export type HostEvent = State | Message | Discovery | Bans | {
+export type HostEvent = State | Message | ReactionEvent | Discovery | Bans | {
   type: 'error'; code: string; protocol?: number; challenge?: string; request_id?: number;
 };
 
 export type ChannelRequest =
   | { type: 'discover'; include_private: boolean }
+  | { type: 'open_direct'; target: string }
   | { type: 'create'; name: string; description: string; password: string }
   | { type: 'subscribe'; channel: string; password?: string }
   | { type: 'select' | 'leave' | 'list_bans'; channel: string }
-  | { type: 'kick' | 'ban' | 'unban'; channel: string; target: string }
+  | { type: 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'unmute'; channel: string; target: string }
+  | { type: 'mute'; channel: string; target: string; mute_minutes: number }
   | { type: 'update_channel'; channel: string; name: string; description: string; password: string;
       password_change: boolean; reset_members: boolean };
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 3;
+export const channelProtocol = 4;
+
+function versionParts(version: unknown) {
+  if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+    throw new UIError('protocolError');
+  }
+  const parts = version.split('.').map(Number);
+  if (!parts.every(Number.isSafeInteger)) throw new UIError('protocolError');
+  return parts;
+}
+
+export function isHostOutdated(host: unknown, web: string) {
+  const [hostMajor, hostMinor] = versionParts(host);
+  const [webMajor, webMinor] = versionParts(web);
+  return hostMajor < webMajor || (hostMajor === webMajor && hostMinor < webMinor);
+}
 
 export function addressForHost(value: string) {
   const input = value.trim();
@@ -71,7 +97,7 @@ export function validateIdentity(name: string, passcode: string) {
   return trimmed;
 }
 
-export const draftFits = (message: MessageRequest, requestID?: number) =>
+export const draftFits = (message: MessageRequest, requestID: number) =>
   utf8.encode(message.text).length <= 2048 &&
   utf8.encode(JSON.stringify({ ...message, request_id: requestID })).length <= 4096;
 
@@ -86,6 +112,9 @@ const hostErrors = new Map<string, MessageKey>([
   ['owner_required', 'ownerRequired'], ['password_unchanged', 'passwordUnchanged'],
   ['invalid_member', 'invalidMember'], ['ban_limit', 'banLimit'], ['ban_not_found', 'banNotFound'],
   ['invalid_reply', 'invalidReply'], ['invalid_mention', 'invalidMention'], ['mention_unavailable', 'mentionUnavailable'],
+  ['channel_muted', 'channelMuted'], ['invalid_mute_duration', 'invalidMuteDuration'], ['mute_limit', 'muteLimit'],
+  ['direct_unavailable', 'directUnavailable'], ['direct_limit', 'directLimit'],
+  ['invalid_reaction', 'invalidReaction'], ['reaction_unavailable', 'reactionUnavailable'], ['reaction_limit', 'reactionLimit'],
 ]);
 
 export const hostErrorKey = (code: string) => hostErrors.get(code) ?? 'hostError';
