@@ -35,6 +35,11 @@ function goToChat(active: boolean) {
 function App() {
   const [unread, setUnread] = useState(new Map<string, Unread>());
   const unreadTotal = [...unread.values()].reduce((total, channel) => total + channel.count, 0);
+  const hasUnread = unreadTotal > 0;
+  useEffect(() => {
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = home + (hasUnread ? 'icons/agora-unread.svg' : 'icons/agora.svg');
+  }, [hasUnread]);
   const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal);
   const { theme, changeTheme } = useTheme();
   const connection = useRef<Connection | null>(null);
