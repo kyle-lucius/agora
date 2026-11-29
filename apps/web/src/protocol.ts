@@ -41,7 +41,7 @@ export type ChannelRequest =
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 4;
+export const channelProtocol = 5;
 
 function versionParts(version: unknown) {
   if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
@@ -97,8 +97,10 @@ export function validateIdentity(name: string, passcode: string) {
   return trimmed;
 }
 
-export const draftFits = (message: MessageRequest, requestID: number) =>
-  utf8.encode(message.text).length <= 2048 &&
+export const mentionLabel = (name: string) => '@' + name;
+
+export const draftFits = (message: MessageRequest, requestID: number, prefix = '') =>
+  utf8.encode(prefix + message.text).length <= 2048 &&
   utf8.encode(JSON.stringify({ ...message, request_id: requestID })).length <= 4096;
 
 const hostErrors = new Map<string, MessageKey>([
@@ -112,6 +114,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['owner_required', 'ownerRequired'], ['password_unchanged', 'passwordUnchanged'],
   ['invalid_member', 'invalidMember'], ['ban_limit', 'banLimit'], ['ban_not_found', 'banNotFound'],
   ['invalid_reply', 'invalidReply'], ['invalid_mention', 'invalidMention'], ['mention_unavailable', 'mentionUnavailable'],
+  ['reply_unavailable', 'originalUnavailable'],
   ['channel_muted', 'channelMuted'], ['invalid_mute_duration', 'invalidMuteDuration'], ['mute_limit', 'muteLimit'],
   ['direct_unavailable', 'directUnavailable'], ['direct_limit', 'directLimit'],
   ['invalid_reaction', 'invalidReaction'], ['reaction_unavailable', 'reactionUnavailable'], ['reaction_limit', 'reactionLimit'],

@@ -37,7 +37,7 @@ export function LanguageSelect({ locale, change }: { locale: Locale; change(loca
     trigger.current?.focus();
   }
 
-  return <div className="language-picker"
+  return <div className="header-picker"
     onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}
@@ -47,7 +47,7 @@ export function LanguageSelect({ locale, change }: { locale: Locale; change(loca
         close();
       }
     }}>
-    <button ref={trigger} type="button" className="square-action language-trigger"
+    <button ref={trigger} type="button" className="square-action header-picker-trigger language-trigger"
       aria-label={label} title={label} aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
@@ -55,7 +55,7 @@ export function LanguageSelect({ locale, change }: { locale: Locale; change(loca
         <path d="M3 12h18" />
       </svg>
     </button>
-    <div id={menuId} className="language-options" role="group" aria-label={label} hidden={!open}>
+    <div id={menuId} className="header-picker-panel language-options" role="group" aria-label={label} hidden={!open}>
       {languages.map(({ id, flag, label }) => <button key={id} type="button" lang={id} aria-pressed={locale === id}
         onClick={() => { change(id); close(); }}>
         <span aria-hidden="true">{flag}</span>{label}

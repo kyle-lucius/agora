@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { draftFits, reactionEmoji, utf8, type Member, type Mention, type MessageRequest, type ReactionEmoji } from './protocol';
+import { draftFits, mentionLabel, reactionEmoji, utf8, type Member, type Mention, type MessageRequest, type ReactionEmoji } from './protocol';
 import { updateMentions, wireMentions, type Quote, type ReplyTarget, type CachedMessage } from './messages';
 import type { Locale, MessageKey } from './locales';
 
@@ -32,6 +32,7 @@ function MessageReactions({ message, ownMessage, t, choose, disabled }: {
   choose(emoji: ReactionEmoji, active: boolean): void; disabled: boolean;
 }) {
   const tooltipId = useId();
+  if (!message.reactions || Object.keys(message.reactions).length === 0) return null;
   return <div className="message-reactions">
     {reactionEmoji.map((emoji, index) => {
       const reaction = message.reactions?.[emoji];
@@ -76,61 +77,50 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
   onReply(): void; onReact(emoji: ReactionEmoji, active: boolean): void; onJump?: () => void;
   busy: boolean; reactionsDisabled: boolean;
 }) {
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerButton = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const pickerId = useId();
   const replyLabel = t('replyTo', { name: message.sender.name });
   const ownMessage = message.sender.id === self;
   const disabled = busy || reactionsDisabled;
   function choose(emoji: ReactionEmoji, active: boolean) {
     if (disabled) return;
-    setPickerOpen(false);
+    picker.current?.hidePopover();
     onReact(emoji, active);
   }
   return <article id={`message-${message.id}`}
-    tabIndex={-1} className={`bubble ${ownMessage ? 'own' : ''}`}
-    onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false);
-    }}
-    onKeyDown={event => {
-      if (event.key === 'Escape' && pickerOpen) {
-        event.preventDefault();
-        pickerButton.current?.focus();
-        setPickerOpen(false);
-      }
-    }}>
-    <div className="bubble-header">
-      <div className="sender"><span className="copyable">{message.sender.name}</span>{' '}<small className="copyable">{message.sender.word}</small></div>
-      <div className="bubble-actions">
-        <button type="button" className="bubble-reply" aria-label={replyLabel} title={replyLabel} onClick={onReply} disabled={busy}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m9 5-5 5 5 5m-5-5h10a6 6 0 0 1 6 6v3" />
-          </svg>
-          {t('reply')}
-        </button>
-        <button ref={pickerButton} type="button" className="bubble-reply reaction-trigger" disabled={disabled}
-          aria-label={t('addReaction')} title={t('addReaction')} aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined}
-          onClick={() => setPickerOpen(open => !open)}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M8 14a4.5 4.5 0 0 0 8 0M9 9h.01M15 9h.01" />
-          </svg>
-        </button>
+    tabIndex={-1} className={`message-item ${ownMessage ? 'own' : ''}`}>
+    <div className="bubble">
+      <div className="bubble-header">
+        <div className="sender"><span className="copyable">{message.sender.name}</span>{' '}<small className="copyable">{message.sender.word}</small></div>
+        <div className="bubble-actions">
+          <button type="button" className="bubble-reply" aria-label={replyLabel} title={replyLabel} onClick={onReply} disabled={busy}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m9 5-5 5 5 5m-5-5h10a6 6 0 0 1 6 6v3" />
+            </svg>
+          </button>
+          <button type="button" className="bubble-reply reaction-trigger" disabled={disabled} popoverTarget={pickerId}
+            aria-label={t('addReaction')} title={t('addReaction')}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M8 14a4.5 4.5 0 0 0 8 0M9 9h.01M15 9h.01" />
+            </svg>
+          </button>
+          <div ref={picker} id={pickerId} className="reaction-picker" popover="auto" role="group" aria-label={t('addReaction')}>
+            {reactionEmoji.map(emoji => {
+              const active = message.reactions?.[emoji]?.own === true;
+              return <button key={emoji} type="button" aria-pressed={active} disabled={disabled}
+                onClick={() => choose(emoji, !active)}>{emoji}</button>;
+            })}
+          </div>
+        </div>
       </div>
+      {message.reply_to && (onJump && message.quote ?
+        <button type="button" className="message-quote" onClick={onJump}><QuoteText quote={message.quote} /></button> :
+        <div className="message-quote">{message.quote ? <QuoteText quote={message.quote} /> : t('originalUnavailable')}</div>)}
+      <p className="copyable">{messageText(message, self)}</p>
+      <time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
     </div>
-    {message.reply_to && (onJump && message.quote ?
-      <button type="button" className="message-quote" onClick={onJump}><QuoteText quote={message.quote} /></button> :
-      <div className="message-quote">{message.quote ? <QuoteText quote={message.quote} /> : t('originalUnavailable')}</div>)}
-    <p className="copyable">{messageText(message, self)}</p>
-    {pickerOpen && <div id={pickerId} className="reaction-picker" role="group" aria-label={t('addReaction')}>
-      {reactionEmoji.map(emoji => {
-        const active = message.reactions?.[emoji]?.own === true;
-        return <button key={emoji} type="button" aria-pressed={active} disabled={disabled}
-          onClick={() => choose(emoji, !active)}>{emoji}</button>;
-      })}
-    </div>}
-    {message.reactions && <MessageReactions message={message} ownMessage={ownMessage} t={t} choose={choose} disabled={disabled} />}
-    <time dateTime={message.time}><span className="copyable">{new Date(message.time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></time>
+    <MessageReactions message={message} ownMessage={ownMessage} t={t} choose={choose} disabled={disabled} />
   </article>;
 }
 
@@ -146,6 +136,8 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const input = useRef<HTMLInputElement>(null);
   const nextCaret = useRef<number | null>(null);
   const optionsId = useId();
+  const replyMentionId = useId();
+  const replyLabel = reply ? mentionLabel(reply.quote.author) : '';
 
   useEffect(() => {
     if (reply) input.current?.focus();
@@ -170,11 +162,11 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const request: MessageRequest = { type: 'message', channel, text };
   if (reply) request.reply_to = reply.id;
   if (mentions.length) request.mentions = wireMentions(text, mentions);
-  const validDraft = draftFits(request, requestID);
+  const validDraft = draftFits(request, requestID, reply ? replyLabel + ' ' : '');
 
   function select(member: Member) {
     if (caret === null) return;
-    const label = '@' + member.name;
+    const label = mentionLabel(member.name);
     const replacement = label + ' ';
     const before = text.slice(0, at);
     const after = text.slice(caret);
@@ -220,9 +212,11 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
           </svg>
         </button>
       </div>}
-      <div className="composer-input">
+      <div className={`composer-input${reply ? ' with-reply-mention' : ''}`}>
+        {reply && <span className="composer-reply-mention" id={replyMentionId} title={replyLabel}>{replyLabel}</span>}
         <input ref={input} aria-label={t('message')} placeholder={t('writeMessage')} autoComplete="off"
           value={text} readOnly={busy} role="combobox"
+          aria-describedby={reply ? replyMentionId : undefined}
           aria-autocomplete="list" aria-expanded={candidates.length > 0}
           aria-controls={candidates.length ? optionsId : undefined}
           aria-activedescendant={selected >= 0 ? `${optionsId}-${selected}` : undefined}

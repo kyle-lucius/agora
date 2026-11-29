@@ -7,6 +7,7 @@ import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste,
   type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest,
   type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
+import { ThemeSelect, useTheme } from './theme';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
 import { appendMessage, appendUnread, quoteMessage, updateReactions, type CachedMessage, type ReplyTarget, type Unread } from './messages';
@@ -35,6 +36,7 @@ function App() {
   const [unread, setUnread] = useState(new Map<string, Unread>());
   const unreadTotal = [...unread.values()].reduce((total, channel) => total + channel.count, 0);
   const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal);
+  const { theme, changeTheme } = useTheme();
   const connection = useRef<Connection | null>(null);
   const current = useRef<State | null>(null);
   const pending = useRef<{ id: number; complete?: (event: Response) => void } | null>(null);
@@ -288,6 +290,7 @@ function App() {
       <header className="site-bar"><Brand /><div className="header-actions">
         <a href={home + 'host/'}>{t('downloadHost')}</a>
         <LanguageSelect locale={locale} change={setLocale} />
+        <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
       </div></header>
       <main className="login">
         <div className="entry-heading"><span className="brand-mark large" aria-hidden="true"><i /></span>
@@ -397,9 +400,12 @@ function App() {
       }} />
     <main className="conversation">
       <header className="chat-header">
-        <div className="channel-label"><strong>{active && channelTitle(active, t)}</strong>
-          {active?.direct_peer ? <small><span className="copyable">{active.direct_peer.word}</span>
-            {' · '}{t(active.count > 1 ? 'userOnline' : 'userOffline')}</small> :
+        <div className="channel-label"><strong>{active && channelTitle(active, t)}
+          {active?.direct_peer && <span className={`presence-dot ${active.count > 1 ? 'online' : 'offline'}`}
+            role="img" aria-label={t(active.count > 1 ? 'userOnline' : 'userOffline')}
+            title={t(active.count > 1 ? 'userOnline' : 'userOffline')} />}
+        </strong>
+          {active?.direct_peer ? <small className="copyable">{active.direct_peer.word}</small> :
             <button className="member-link" disabled={busy} onClick={() => showDialog({ kind: 'members', channelId: online.channel })}>
             {t('online', { count: online.members.length })}
           </button>}
@@ -409,6 +415,7 @@ function App() {
           {active && active.id !== 'lobby' && !active.direct_peer && <button className="quiet danger-text" disabled={busy}
             onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>{t('leaveChannel')}</button>}
           <LanguageSelect locale={locale} change={setLocale} />
+          <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
         </div>
       </header>
       <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite"

@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { agoraVersion, Brand, home } from './brand';
 import { LanguageSelect, useLanguage } from './language';
+import { ThemeSelect, useTheme } from './theme';
 import { defaultHostPort } from './protocol';
 import './style.css';
 
@@ -39,10 +40,12 @@ function PlatformIcon({ platform }: { platform: Platform }) {
 
 function Downloads() {
   const { locale, setLocale, t } = useLanguage('downloadHost');
+  const { theme, changeTheme } = useTheme();
   return <div className="entry host-entry">
     <header className="site-bar"><Brand /><div className="header-actions">
       <a href={home}>{t('joinChat')}</a>
       <LanguageSelect locale={locale} change={setLocale} />
+      <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
     </div></header>
     <main className="download-page">
       <div className="entry-heading">

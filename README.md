@@ -35,7 +35,7 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora uses channel protocol 4. Before login, the web client checks the Host
+Agora uses channel protocol 5. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
@@ -55,7 +55,8 @@ browser keeps a bounded live message list per subscription in page memory.
 The owner can transfer control from the members dialog or mute a member for
 1, 5, 15, or 60 minutes. Mutes expire automatically or can be lifted early.
 
-Replies carry only the original message ID. The browser creates a single-line
+Replies reference the original message by ID. Host adds a fixed mention of its
+author at the start of the message, including for self-replies. The browser creates a single-line
 excerpt of up to 48 graphemes from its own cache and retains it with the reply.
 An unavailable original is labeled accordingly. Mentions bind selected text to
 a member's identity and are validated by Host at send time. Channel unread

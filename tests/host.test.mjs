@@ -169,9 +169,18 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal(delivered.request_id, undefined);
   assert.equal(delivered.id, acknowledgment.id);
   assert.notEqual(delivered.id, original.id);
+  assert.equal(delivered.text, '@Nova 好，@Lin');
   assert.equal(delivered.reply_to, original.id);
-  assert.deepEqual(delivered.mentions, [mention]);
+  assert.deepEqual(delivered.mentions, [
+    { id: first.self, start: 0, end: utf8.encode('@Nova').length },
+    { ...mention, start: mention.start + utf8.encode('@Nova ').length, end: mention.end + utf8.encode('@Nova ').length },
+  ]);
   assert.equal(delivered.quote, undefined);
+  lin.send({ type: 'message', channel: group.channel, text: '收到', reply_to: original.id });
+  const addressed = await nova.read();
+  assert.equal(addressed.text, '@Nova 收到');
+  assert.deepEqual(addressed.mentions, [{ id: first.self, start: 0, end: utf8.encode('@Nova').length }]);
+  assert.equal((await lin.read()).id, addressed.id);
   nova.send({ type: 'update_channel', channel: group.channel, name: '新小组', password_change: true, password: 'new-room', reset_members: true });
   const updated = await nova.read();
   assert.equal(updated.channels[1].name, '新小组');
@@ -189,6 +198,8 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal(subscribed.notices, undefined);
   lin.send(react);
   assert.equal((await lin.read()).code, 'reaction_unavailable');
+  lin.send(reply);
+  assert.equal((await lin.read()).code, 'reply_unavailable');
   const third = await connect('Sam');
   await third.read();
   await nova.read();

@@ -1,6 +1,8 @@
 const hubName = 'Agora Hub';
 
 const en = {
+  theme: 'Theme', themeLight: 'Light', themeDark: 'Dark', themeColor: 'Accent color',
+  themeColor_blue: 'Agora Blue', themeColor_teal: 'Teal', themeColor_violet: 'Violet', themeColor_rose: 'Rose', themeColor_amber: 'Amber',
   language: 'Language', joinChat: 'Join chat', downloadHost: 'Download Host', downloadTitle: 'Download Agora Host',
   connectIntro: 'Connect to an Agora Host on your local network.', hostAddress: 'Host address',
   hostPortHint: 'Enter an IP address with an optional port. The default is {port}.',
@@ -136,6 +138,8 @@ export type MessageKey = keyof typeof en;
 type Dictionary = Record<MessageKey, string>;
 
 const zhCN: Dictionary = {
+  theme: '主题', themeLight: '浅色', themeDark: '深色', themeColor: '主题色',
+  themeColor_blue: 'Agora 蓝', themeColor_teal: '青绿', themeColor_violet: '紫色', themeColor_rose: '玫红', themeColor_amber: '琥珀',
   language: '语言', joinChat: '加入聊天', downloadHost: '下载 Host', downloadTitle: '下载 Agora Host',
   connectIntro: '连接局域网中的 Agora Host。', hostAddress: 'Host 地址',
   hostPortHint: '输入 IP 地址，端口可省略，默认使用 {port}。',
@@ -256,6 +260,8 @@ const zhCN: Dictionary = {
 };
 
 const zhHK: Dictionary = {
+  theme: '主題', themeLight: '淺色', themeDark: '深色', themeColor: '主題色',
+  themeColor_blue: 'Agora 藍', themeColor_teal: '青綠', themeColor_violet: '紫色', themeColor_rose: '玫紅', themeColor_amber: '琥珀',
   language: '語言', joinChat: '加入聊天', downloadHost: '下載 Host', downloadTitle: '下載 Agora Host',
   connectIntro: '連線至區域網絡中的 Agora Host。', hostAddress: 'Host 位址',
   hostPortHint: '輸入 IP 位址，連接埠可省略，預設使用 {port}。',
@@ -376,6 +382,8 @@ const zhHK: Dictionary = {
 };
 
 const de: Dictionary = {
+  theme: 'Design', themeLight: 'Hell', themeDark: 'Dunkel', themeColor: 'Akzentfarbe',
+  themeColor_blue: 'Agora-Blau', themeColor_teal: 'Türkis', themeColor_violet: 'Violett', themeColor_rose: 'Rosé', themeColor_amber: 'Bernstein',
   language: 'Sprache', joinChat: 'Chat beitreten', downloadHost: 'Host herunterladen', downloadTitle: 'Agora Host herunterladen',
   connectIntro: 'Verbinde dich mit einem Agora Host in deinem lokalen Netzwerk.', hostAddress: 'Host-Adresse',
   hostPortHint: 'Gib eine IP-Adresse mit optionalem Port ein. Der Standardport ist {port}.',
