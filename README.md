@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current version is `0.2`.
+Agora uses `MAJ.MIN` release versions. The current version is `0.3`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -45,4 +45,7 @@ offline guessing, so use a dedicated, long passcode.
 
 Credentials are remembered for reconnects within the current page and cleared on
 leaving or refreshing it. Conversation state and messages are kept in page memory.
-The independent security review is still pending.
+The 0.3 code review removed the unused plaintext WebSocket echo endpoint.
+The eight-character Host fingerprint is 40 bits, and public identity values
+permit offline guesses of weak passcodes. Use a long, dedicated passcode and
+verify the complete fingerprint with the Host operator.
