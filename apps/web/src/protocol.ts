@@ -1,7 +1,7 @@
 import { UIError, type MessageKey } from './locales.ts';
 
 export type Member = { id: string; name: string; word: string };
-export type ChannelMember = Member & { muted?: boolean };
+export type ChannelMember = Member & { muted?: boolean; admin?: boolean };
 export type Channel = { id: string; name?: string; description?: string; locked: boolean; count: number; owner?: string; direct_peer?: Member };
 export type State = {
   type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
@@ -9,12 +9,14 @@ export type State = {
 };
 export type HostVersion = { type: 'version'; version: string; protocol: number };
 export type Mention = { id: string; start: number; end: number };
+export const allMentionID = '@all';
 export type AttachmentInfo = { name: string; size: number; image_type?: string };
 export type Attachment = AttachmentInfo & { blob?: Blob };
 export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[] };
 export type Message = MessageRequest & {
   id: string; sender: Member; time: string; request_id?: number; attachment?: Attachment;
   queued?: boolean; offline_delivery?: boolean;
+  sender_role?: 'owner' | 'admin';
 };
 export type AttachmentStart = Omit<MessageRequest, 'type'> & { type: 'attachment_start'; attachment: AttachmentInfo };
 export type AttachmentEvent = { type: 'attachment_ready'; request_id: number } | { type: 'attachment_chunk'; data: string };
@@ -25,14 +27,16 @@ export type Reaction = {
 };
 export type ReactionEvent = { type: 'reaction'; channel: string; id: string; reaction: Reaction; request_id?: number };
 export type ReactionRequest = { type: 'react'; channel: string; message_id: string; emoji: ReactionEmoji; active: boolean };
+export type Pat = { type: 'pat'; channel: string; id: string; sender: Member; target: Member; request_id?: number };
 export type DiscoveryUser = Member & { offline?: boolean };
 export type Discovery = { type: 'discovery'; channels?: Channel[]; users?: DiscoveryUser[]; request_id: number };
 export type Bans = { type: 'bans'; channel: string; bans?: Member[]; request_id: number };
 export type ChannelNotice = {
   channel: string; name: string;
-  code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed' | 'ownership_transferred' | 'muted' | 'unmuted';
+  code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed' | 'ownership_transferred' | 'muted' | 'unmuted'
+    | 'admin_granted' | 'admin_revoked';
 };
-export type HostEvent = State | Message | ReactionEvent | Discovery | Bans | {
+export type HostEvent = State | Message | Pat | ReactionEvent | Discovery | Bans | {
   type: 'error'; code: string; protocol?: number; challenge?: string; request_id?: number;
 };
 
@@ -42,14 +46,15 @@ export type ChannelRequest =
   | { type: 'create'; name: string; description: string; password: string }
   | { type: 'subscribe'; channel: string; password?: string }
   | { type: 'select' | 'leave' | 'list_bans'; channel: string }
-  | { type: 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'unmute'; channel: string; target: string }
+  | { type: 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'unmute' | 'pat'; channel: string; target: string }
+  | { type: 'grant_admin' | 'revoke_admin'; channel: string; target: string }
   | { type: 'mute'; channel: string; target: string; mute_minutes: number }
   | { type: 'update_channel'; channel: string; name: string; description: string; password: string;
       password_change: boolean; reset_members: boolean };
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 8;
+export const channelProtocol = 9;
 export const attachmentLimit = 5 * 1024 * 1024;
 export const attachmentChunkLimit = 44 * 1024;
 
@@ -122,6 +127,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['incompatible_protocol', 'incompatibleProtocol'], ['channel_limit', 'channelLimit'],
   ['channel_banned', 'channelBanned'], ['not_subscribed', 'notSubscribed'], ['hub_required', 'hubRequired'],
   ['owner_required', 'ownerRequired'], ['password_unchanged', 'passwordUnchanged'],
+  ['moderator_required', 'moderatorRequired'], ['admin_limit', 'adminLimit'],
   ['invalid_member', 'invalidMember'], ['ban_limit', 'banLimit'], ['ban_not_found', 'banNotFound'],
   ['invalid_reply', 'invalidReply'], ['invalid_mention', 'invalidMention'], ['mention_unavailable', 'mentionUnavailable'],
   ['reply_unavailable', 'originalUnavailable'],
@@ -131,6 +137,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['invalid_reaction', 'invalidReaction'], ['reaction_unavailable', 'reactionUnavailable'], ['reaction_limit', 'reactionLimit'],
   ['invalid_attachment', 'invalidAttachment'], ['attachment_too_large', 'attachmentTooLarge'],
   ['attachment_busy', 'attachmentBusy'], ['attachment_interrupted', 'attachmentInterrupted'],
+  ['pat_rate_limited', 'patRateLimited'],
 ]);
 
 export const hostErrorKey = (code: string) => hostErrors.get(code) ?? 'hostError';

@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `1.6`.
+Agora uses `MAJ.MIN` release versions. The current release is `1.7`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -20,8 +20,8 @@ The build also bundles the Noto Sans web fonts and their OFL licenses under
 Commit the staged site files along with the source when publishing through the
 existing GitHub Pages branch/root configuration for `/agora/`.
 
-After editing Simplified Chinese translations, regenerate the Cglish
-dictionary with `uv run scripts/generate-cglish.py`. Add `--check` to verify it
+After editing Simplified Chinese translations or the shorter Cglish copy in
+the generator, run `uv run scripts/generate-cglish.py`. Add `--check` to verify it
 without writing. The script preserves punctuation and placeholders and puts
 English phrases in lowercase double quotes. It keeps the `y` and `w` of written Pinyin lowercase and uses
 U+E000–U+E003 for tones 1–4 and `※` for neutral tone.
@@ -41,7 +41,7 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora uses channel protocol 8. Before login, the web client checks the Host
+Agora uses channel protocol 9. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays

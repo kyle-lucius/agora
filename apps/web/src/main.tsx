@@ -1,23 +1,25 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
+import './disable-native-context-menu';
 import { agoraVersion, Brand, home } from './brand';
 import { PersonalAvatar } from './avatar';
+import { ContextMenu, type Menu, type OpenMenu } from './context-menu';
 import { Connection, warmCrypto } from './connection';
 import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
   type AttachmentStart,
-  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest,
+  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type Pat,
   type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { ThemeSelect, useTheme } from './theme';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
-import { cacheMessage, appendUnread, quoteMessage, updateReactions, type CachedMessage, type ReplyTarget, type Unread } from './messages';
+import { cacheMessage, appendUnread, quoteMessage, updateReactions, type ChatEntry, type ReplyTarget, type Unread } from './messages';
 import './style.css';
 
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
-type Response = State | Discovery | Bans | Message | ReactionEvent;
-const emptyMessages: CachedMessage[] = [];
+type Response = State | Discovery | Bans | Message | Pat | ReactionEvent;
+const emptyMessages: ChatEntry[] = [];
 
 function isForeground() {
   return document.visibilityState === 'visible' && document.hasFocus();
@@ -57,9 +59,19 @@ function App() {
   const [challenge, setChallenge] = useState('');
   const [error, setError] = useState<MessageKey | ''>('');
   const [hostVersion, setHostVersion] = useState<string>();
-  const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, CachedMessage[]>());
+  const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, ChatEntry[]>());
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu: OpenMenu = (event, actions) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const anchor = event.currentTarget as HTMLElement;
+    const rect = anchor.getBoundingClientRect();
+    const keyboard = event.clientX === 0 && event.clientY === 0;
+    setMenu({ anchor, x: keyboard ? rect.left : event.clientX, y: keyboard ? rect.bottom : event.clientY, actions });
+  };
   const [includeOffline, setIncludeOffline] = useState(false);
   const [notices, setNotices] = useState<ChannelNotice[]>([]);
   const [busy, setBusy] = useState(false);
@@ -80,6 +92,7 @@ function App() {
     setReply(null);
     setUnread(new Map());
     setDialog(null);
+    closeMenu();
     setIncludeOffline(false);
     setNotices([]);
     setBusy(false);
@@ -125,13 +138,13 @@ function App() {
   }, [messages, online?.channel]);
 
   function onEvent(event: HostEvent) {
-    if (event.type === 'message') {
+    if (event.type === 'message' || event.type === 'pat') {
       const session = current.current;
       if (session?.channels.some(channel => channel.id === event.channel)) {
         setMessagesByChannel(old => cacheMessage(old, event));
         const foreground = isForeground();
         setUnread(old => appendUnread(old, event, session, foreground));
-        if (event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
+        if (event.type === 'message' && event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
       }
     }
     if (event.type === 'reaction') {
@@ -174,6 +187,7 @@ function App() {
         return foreground ? clearUnread(joined, event.channel) : joined;
       });
       if (previous?.channel !== event.channel) {
+        closeMenu();
         followMessages.current = true;
         setReply(null);
         setDialog(open => open && 'channelId' in open && open.channelId !== event.channel ? null : open);
@@ -293,6 +307,7 @@ function App() {
   }
 
   function showDialog(next: Dialog | null) {
+    closeMenu();
     setError('');
     setDialog(next);
   }
@@ -369,7 +384,15 @@ function App() {
   const active = online.channels.find(channel => channel.id === online.channel);
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
-  const visibleMessageIds = new Set(messages.map(message => message.id));
+  const visibleMessageIds = new Set(messages.filter(message => message.type === 'message').map(message => message.id));
+  const customChannel = (channel: typeof active) => Boolean(channel && channel.id !== 'lobby' && !channel.direct_peer);
+  function userActions(id: string) {
+    return [
+      { label: t('privateChat'), disabled: busy, run: () => request({ type: 'open_direct', target: id }, () => showDialog(null)) },
+      { label: t('pat'), disabled: busy || Boolean(active?.direct_peer || self?.muted) || !online?.members.some(member => member.id === id),
+        run: () => { if (active) request({ type: 'pat', channel: active.id, target: id }, () => showDialog(null)); } },
+    ];
+  }
 
   function jumpToMessage(id: string) {
     const target = document.getElementById(`message-${id}`);
@@ -389,6 +412,9 @@ function App() {
         <p className="list-title">{t('chats')}</p>
         {online.channels.map(channel => <button key={channel.id} className={`channel ${channel.id === online.channel ? 'selected' : ''}`}
           aria-current={channel.id === online.channel ? 'true' : undefined} disabled={busy}
+          onContextMenu={channel.direct_peer ? event => openMenu(event, userActions(channel.direct_peer!.id)) : customChannel(channel) ? event => openMenu(event, [
+            { label: t('leaveChannel'), danger: true, run: () => showDialog({ kind: 'leave', channelId: channel.id }) },
+          ]) : undefined}
           onClick={() => { if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
           <ChannelLabel channel={channel} t={t} />
           {unread.has(channel.id) && <span className="unread-count" aria-label={t(
@@ -430,7 +456,8 @@ function App() {
       }} />
     <main className="conversation">
       <header className="chat-header">
-        <div className="channel-label"><strong>{active && channelTitle(active, t)}
+        <div className="channel-label"><strong onContextMenu={active?.direct_peer
+          ? event => openMenu(event, userActions(active.direct_peer!.id)) : undefined}>{active && channelTitle(active, t)}
           {active?.direct_peer && <span className={`presence-dot ${active.count > 1 ? 'online' : 'offline'}`}
             role="img" aria-label={t(active.count > 1 ? 'userOnline' : 'userOffline')}
             title={t(active.count > 1 ? 'userOnline' : 'userOffline')} />}
@@ -455,9 +482,16 @@ function App() {
         }}>
         <div className="chat-notice">{t('history')}</div>
         {messages.map(message => {
+          if (message.type === 'pat') return <div key={message.id}
+            className={`chat-notice pat-notice${message.target.id === online.self ? ' addressed' : ''}`}>
+            {message.sender.id === online.self
+              ? t('patSent', { name: message.target.name })
+              : t('patReceived', { name: message.sender.name })}
+          </div>;
           const { id, reply_to: originalId } = message;
           return <MessageBubble key={id} busy={busy}
             message={message} self={online.self} locale={locale} t={t}
+            openMenu={openMenu} userActions={userActions}
             reactionsDisabled={Boolean(self?.muted || (active?.direct_peer && active.count < 2))}
             onReply={() => setReply({ id, quote: quoteMessage(message) })}
             onReact={(emoji, active) => request({ type: 'react', channel: online.channel, message_id: id, emoji, active })}
@@ -467,16 +501,19 @@ function App() {
       {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
       {self?.muted && <p className="chat-error muted composer-muted" role="status">{t('channelMuted')}</p>}
       <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
+        canMentionAll={ownsActive || self?.admin === true}
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
         send={request} upload={upload} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}
+      openMenu={openMenu} userActions={userActions} menu={menu} closeMenu={closeMenu}
       disconnect={() => disconnect()}
       submit={(input, complete = () => setDialog(null)) => request(input, event => {
         if ('channelId' in dialog && event.type === 'state' && dialog.channelId !== event.channel) setDialog(null);
         else complete();
       })} />}
+    {!dialog && menu && <ContextMenu menu={menu} close={closeMenu} />}
     {!busy && notices.length > 0 && <ChannelNoticeDialog notices={notices} t={t} close={() => setNotices([])} />}
   </div>;
 }

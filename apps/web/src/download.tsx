@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import './disable-native-context-menu';
 import { agoraVersion, Brand, home } from './brand';
 import { LanguageSelect, useLanguage } from './language';
 import { ThemeSelect, useTheme } from './theme';

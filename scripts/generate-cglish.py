@@ -5,6 +5,7 @@
 """Regenerate the ccXH dictionary in the Web locale table."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 
@@ -17,6 +18,85 @@ TONE = {"1": "\ue000", "2": "\ue001", "3": "\ue002", "4": "\ue003", "5": "※"}
 TOKEN = re.compile(r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`""")
 PROTECTED = re.compile(r"\$?\{[^{}]*\}|\\(?:u\{[0-9A-Fa-f]+\}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|.)")
 ENGLISH = re.compile(r"[./]?[A-Za-z][A-Za-z0-9]*(?:[+-][A-Za-z0-9]+)*(?: +[A-Za-z][A-Za-z0-9]*(?:[+-][A-Za-z0-9]+)*)*")
+
+# Shorter Chinese source text for Cglish, where each syllable takes more space.
+SHORT_COPY = {
+    "connectIntro": "连接局域网 Host。",
+    "hostPortHint": "端口可省。默认 {port}。",
+    "hostFingerprint": "指纹码",
+    "fingerprintHint": "当面核对指纹码。",
+    "reloadCrypto": "再加载加密组件",
+    "loadingCrypto": "加载加密组件…",
+    "verified": "Host 已验证。身份仅在此页使用。",
+    "passcodeHint": "专用口令至少 16 字符。同名同口令即同一身份。",
+    "takeoverIntro": "此身份已在线。",
+    "takeoverHint": "接管将断开旧连接，并进入 ${hubName}。",
+    "connecting": "验证 Host…",
+    "authenticating": "验证身份…",
+    "footer": "口令仅留在此页",
+    "history": "实时消息。Host 不留聊天记录。",
+    "attachFile": "附件（限 5 MiB）",
+    "attachmentUnavailable": "此页已无该文件。",
+    "attachmentTooLarge": "文件上限 5 MiB。",
+    "attachmentBusy": "上传繁忙，请重试。",
+    "attachmentInterrupted": "传输中断，请重试。",
+    "messageTooLong": "消息太长，请缩短。",
+    "downloadIntro": "开 Host，让同学从局域网加入。",
+    "startHost": "启动与邀请",
+    "startInstructions": "默认端口 {port}。启动后显示地址。",
+    "windowsLaunch": "双击启动。带参数时用 PowerShell。",
+    "linuxLaunch": "在下载目录执行：",
+    "keepHostOpen": "保持 Host 开启。按 Ctrl+C 停止。",
+    "customListen": "换端口：加 {option}。",
+    "inviteInstructions": "当面分享地址和指纹。关闭 Host 会清空会话。",
+    "invalidAddress": "请输入有效 IP。端口可省。",
+    "invalidFingerprint": "请输入 8 位指纹码。",
+    "invalidNameLength": "用户名限 96 字节。",
+    "invalidPasscodeLength": "口令至少 16 字符，至多 512 字节。",
+    "invalidChannelName": "频道名限 96 字节。",
+    "invalidChannelDescription": "简介限一行、160 字节。",
+    "invalidChannelPassword": "密码限 128 字节。",
+    "cryptoUnavailable": "加密不可用，请刷新。",
+    "connectionTimeout": "连接超时。检查地址和网络权限。",
+    "authTimeout": "验证超时，请重连。",
+    "connectFailed": "连接失败。检查 Host、地址和网络权限。",
+    "connectionClosed": "连接已断开，请重连。",
+    "fingerprintMismatch": "指纹不符，已断开。",
+    "staleTakeover": "会话已变，请重连。",
+    "takeoverRateLimited": "接管太频繁，请稍后重试。",
+    "hostError": "Host 请求失败。",
+    "directQueued": "待对方上线",
+    "directQueueFull": "待投递已满。对方上线后重试。",
+    "noChannelsFound": "暂无可订阅频道。",
+    "confirmLeave": "退出 {name}？仅两人时会解散。",
+    "keepChannelPassword": "保留密码",
+    "resetMembers": "其他成员须再订阅",
+    "confirmKick": "踢出 {name}？对方仍可订阅。",
+    "confirmBan": "封禁 {name}？解封前无法订阅。",
+    "confirmUnban": "解封 {name}？对方可重新订阅。",
+    "incompatibleProtocol": "协议不匹配，请换配套版本。",
+    "ownerRequired": "仅频道主可操作。",
+    "passwordUnchanged": "须先更改密码。",
+    "invalidMember": "无法对该成员操作。",
+    "confirmDisconnect": "断开连接？会退出所有频道并清空本页消息。",
+    "resetMembersHint": "保存后移出其他成员。",
+    "moderationClosesChannel": "移出后只剩一人，频道会解散。",
+    "noticePasswordReset": "「{name}」已改密码，请再订阅。",
+    "noticeChannelClosed": "「{name}」人数不足，已解散。",
+    "reactionUnavailable": "这条消息已无法回应。",
+    "reactionLimit": "回应人数已满。",
+    "hostOutdated": "Host {host} 已过时。请换 {web} 或新版后重连。",
+    "hostVersionUnavailable": "Host 版本未知。请换 {web} 或新版后重连。",
+    "originalUnavailable": "找不到原消息",
+    "unreadMention": "{count} 条未读，有提及",
+    "invalidMention": "提及无效，请重选成员。",
+    "mentionUnavailable": "成员已离开。请移除提及或重选。",
+    "confirmTransferOwner": "让 {name} 立即成为频道主？",
+    "confirmMute": "禁言 {name}？仍可读消息。",
+    "channelMuted": "禁言中，暂不能发送。",
+    "invalidMuteDuration": "请从列表选时长。",
+    "muteLimit": "禁言人数已满。",
+}
 
 # Readings whose context differs from the library's default dictionary.
 PHRASES = {
@@ -50,8 +130,7 @@ def convert_han(match: re.Match[str]) -> str:
     )
 
 
-def convert_literal(match: re.Match[str], hub_name: str) -> str:
-    token = match[0]
+def convert_literal(token: str, hub_name: str) -> str:
     if token.startswith("/"):
         return token
     delimiter = token[0]
@@ -80,11 +159,28 @@ def generate(source: str) -> str:
     hub_name = re.search(r"^const hubName = '([^']+)';$", source, re.M)
     if zh is None or cc is None or hub_name is None:
         raise ValueError("Could not find the locale dictionaries or the Agora Hub name")
-    contents = TOKEN.sub(lambda match: convert_literal(match, hub_name[1]), zh[1])
+    unused = set(SHORT_COPY)
+
+    def convert_entry(match: re.Match[str]) -> str:
+        token = match[0]
+        line_start = match.string.rfind("\n", 0, match.start()) + 1
+        key = re.search(r"(\w+):\s*$", match.string[line_start:match.start()])
+        if not token.startswith("/") and key and key[1] in SHORT_COPY:
+            short = SHORT_COPY[key[1]]
+            if sorted(PROTECTED.findall(token)) != sorted(PROTECTED.findall(short)):
+                raise ValueError(f"Short Cglish text changes placeholders for {key[1]}")
+            unused.discard(key[1])
+            # Keep interpolation for a template literal and encode ordinary strings.
+            token = f"`{short}`" if token.startswith("`") else json.dumps(short, ensure_ascii=False)
+        return convert_literal(token, hub_name[1])
+
+    contents = TOKEN.sub(convert_entry, zh[1])
+    if unused:
+        raise ValueError(f"Unknown Cglish text overrides: {', '.join(sorted(unused))}")
     contents = re.sub(r'^  lobby: hubName,', lambda _: f"""  lobby: '"{hub_name[1].lower()}"',""", contents, flags=re.M)
     replacement = (
         "const ccXH: Dictionary = {\n"
-        "  // Generated from zhCN by scripts/generate-cglish.py.\n"
+        "  // Generated from zhCN and shorter copy in scripts/generate-cglish.py.\n"
         f"{contents}"
         "};"
     )

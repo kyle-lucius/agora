@@ -35,6 +35,7 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   let buildDirectory;
   let host;
   let exited;
+  const terminal = [];
   t.after(async () => {
     if (host?.pid) {
       if (host.exitCode === null && host.signalCode === null) host.kill();
@@ -51,13 +52,11 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   }
   host = spawn(binary, ['--listen', '127.0.0.1:0']);
   const signal = AbortSignal.timeout(15_000);
-  exited = once(host, 'exit');
+  exited = once(host, 'close');
   void exited.catch(() => {});
+  host.stdout.setEncoding('utf8').on('data', chunk => terminal.push(chunk));
+  host.stderr.setEncoding('utf8').on('data', chunk => terminal.push(chunk));
   const lines = createInterface({ input: host.stdout });
-  const terminal = createInterface({ input: host.stderr });
-  const channelLog = once(terminal, 'line', { signal });
-  // Handle early test failure without leaving a pending rejection.
-  void channelLog.catch(() => {});
   let address, fingerprint;
   for await (const line of lines) {
     address ??= /^(?:Encrypted chat|Local only): (ws:\/\/.*\/chat)$/.exec(line)?.[1];
@@ -153,7 +152,6 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal(groupListing.locked, true);
   assert.equal('password' in groupListing, false);
   assert.equal('owner' in groupListing, false);
-  assert.match((await channelLog)[0], /Created channel "小组" \(channel-\d+\), password: "test-room"/);
   assert.notEqual(group.channel, 'lobby');
   lin.send({ type: 'subscribe', channel: group.channel, password: 'wrong', request_id: 4 });
   assert.deepEqual(await lin.read(), { type: 'error', request_id: 4, code: 'wrong_password' });
@@ -237,6 +235,21 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await nova.read()).members.length, 3);
   assert.equal((await lin.read()).members.length, 3);
   assert.equal((await third.read()).members.length, 3);
+  const pat = { type: 'pat', channel: group.channel, target: linState.self, request_id: 22 };
+  nova.send(pat);
+  const sentPat = await nova.read();
+  const receivedPat = await lin.read();
+  assert.equal(sentPat.type, 'pat');
+  assert.equal(sentPat.sender.id, first.self);
+  assert.equal(sentPat.target.id, linState.self);
+  assert.equal(sentPat.channel, group.channel);
+  const { request_id: requestID, ...patForRecipient } = sentPat;
+  assert.equal(requestID, 22);
+  assert.deepEqual(receivedPat, patForRecipient);
+  nova.send(pat);
+  assert.equal((await nova.read()).code, 'pat_rate_limited');
+  third.send({ type: 'discover', request_id: 23 });
+  assert.equal((await third.read()).type, 'discovery');
   nova.send({ type: 'ban', channel: group.channel, target: linState.self });
   const banned = await lin.read();
   assert.equal(banned.channel, 'lobby');
@@ -271,4 +284,7 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal(after.self, first.self);
   assert.equal(after.channel, 'lobby');
   await oldClosed;
+  host.kill();
+  await exited;
+  assert.doesNotMatch(terminal.join(''), /Created channel|小组|test-room|new-room/);
 });

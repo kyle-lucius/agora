@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  attachmentLimit, draftFits, mentionLabel, reactionEmoji, utf8,
+  allMentionID, attachmentLimit, draftFits, mentionLabel, reactionEmoji, utf8,
   type Attachment, type AttachmentStart, type Member, type Mention, type MessageRequest, type ReactionEmoji,
 } from './protocol';
-import { updateMentions, wireMentions, type Quote, type ReplyTarget, type CachedMessage } from './messages';
+import { updateMentions, wireMentions, withAllMentions, type Quote, type ReplyTarget, type CachedMessage } from './messages';
 import type { Locale, MessageKey } from './locales';
+import type { OpenMenu, MenuAction } from './context-menu';
+import { channelCrownMask, ChannelRoleIcon } from './channel-role-icon';
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
@@ -62,7 +64,7 @@ function messageText(message: CachedMessage, self: string): ReactNode {
   for (const mention of message.mentions) {
     parts.push(decoder.decode(bytes.subarray(offset, mention.start)));
     const text = decoder.decode(bytes.subarray(mention.start, mention.end));
-    parts.push(mention.id === self
+    parts.push(mention.id === self || mention.id === allMentionID
       ? <mark key={mention.start} className="mention">{text}</mark>
       : <strong key={mention.start} className="mention">{text}</strong>);
     offset = mention.end;
@@ -116,33 +118,48 @@ function positionReactionTooltip(event: { currentTarget: HTMLElement }) {
   pill.style.setProperty('--reaction-tooltip-space', `${Math.max(above, below) - 4}px`);
 }
 
-export function MessageBubble({ message, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled }: {
+export function MessageBubble({ message, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled, openMenu, userActions }: {
   message: CachedMessage; self: string; locale: Locale; t: Translate;
   onReply(): void; onReact(emoji: ReactionEmoji, active: boolean): void; onJump?: () => void;
   busy: boolean; reactionsDisabled: boolean;
+  openMenu: OpenMenu; userActions(id: string): MenuAction[];
 }) {
   const picker = useRef<HTMLDivElement>(null);
+  const reactionButton = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const replyLabel = t('replyTo', { name: message.sender.name });
   const ownMessage = message.sender.id === self;
   const disabled = busy || reactionsDisabled;
+  const mentionsAll = message.mentions?.some(mention => mention.id === allMentionID);
+  const role = message.sender_role;
   function choose(emoji: ReactionEmoji, active: boolean) {
     if (disabled) return;
     picker.current?.hidePopover();
     onReact(emoji, active);
   }
   return <article id={`message-${message.id}`}
-    tabIndex={-1} className={`message-item ${ownMessage ? 'own' : ''}`}>
-    <div className="bubble">
+    tabIndex={-1} className={`message-item ${ownMessage ? 'own' : ''}`}
+    onContextMenu={event => openMenu(event, [
+      { label: t('reply'), disabled: busy, run: onReply },
+      { label: t('addReaction'), disabled, run: () => reactionButton.current?.click() },
+    ])}>
+    <div className={mentionsAll ? 'bubble mentions-all' : 'bubble'}>
       <div className="bubble-header">
-        <div className="sender"><span className="copyable">{message.sender.name}</span>{' '}<small className="copyable">{message.sender.word}</small></div>
+        <div className={`sender${role ? ' sender-' + role : ''}`}>
+          <span className="sender-label">
+            {role && <ChannelRoleIcon role={role} label={t(role === 'owner' ? 'channelOwner' : 'channelAdmin')} className="sender-role-icon" />}
+            {role === 'owner' && <span className="sender-crown-gradient" style={{ maskImage: channelCrownMask }} aria-hidden="true" />}
+            <span className="sender-name copyable" onContextMenu={ownMessage ? undefined : event => openMenu(event, userActions(message.sender.id))}>
+              {message.sender.name}</span>
+          </span>{' '}<small className="copyable">{message.sender.word}</small>
+        </div>
         <div className="bubble-actions">
           <button type="button" className="bubble-reply" aria-label={replyLabel} title={replyLabel} onClick={onReply} disabled={busy}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="m9 5-5 5 5 5m-5-5h10a6 6 0 0 1 6 6v3" />
             </svg>
           </button>
-          <button type="button" className="bubble-reply reaction-trigger" disabled={disabled} popoverTarget={pickerId}
+          <button ref={reactionButton} type="button" className="bubble-reply reaction-trigger" disabled={disabled} popoverTarget={pickerId}
             aria-label={t('addReaction')} title={t('addReaction')}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <circle cx="12" cy="12" r="9" />
@@ -174,9 +191,10 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
   </article>;
 }
 
-export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, t, send, upload }: {
+export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, canMentionAll, t, send, upload }: {
   channel: string; members: Member[]; requestID: number; reply: ReplyTarget | null;
   cancelReply(): void; busy: boolean; muted: boolean; t: Translate; send(message: MessageRequest, accepted: () => void): void;
+  canMentionAll: boolean;
   upload(message: AttachmentStart, file: File, progress: (sent: number) => void, accepted: () => void, failed: () => void): void;
 }) {
   const [text, setText] = useState('');
@@ -211,12 +229,16 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const query = text.slice(at + 1, caret ?? 0).toLowerCase();
   const candidates = !busy && caret !== null && caret !== dismissedAt && at >= 0 &&
     !mentions.some(mention => mention.start <= at && at < mention.end)
-    ? members.filter(member => member.name.toLowerCase().includes(query) || member.word.toLowerCase().includes(query))
+    ? [
+      ...(canMentionAll && 'all'.startsWith(query) ? [{ id: allMentionID, name: 'All', word: t('mentionAll') }] : []),
+      ...members.filter(member => member.name.toLowerCase().includes(query) || member.word.toLowerCase().includes(query)),
+    ]
     : [];
   const selected = Math.min(choice, candidates.length - 1);
   const request: MessageRequest = { type: 'message', channel, text };
   if (reply) request.reply_to = reply.id;
-  if (mentions.length) request.mentions = wireMentions(text, mentions);
+  const outgoingMentions = canMentionAll ? withAllMentions(text, mentions) : mentions;
+  if (outgoingMentions.length) request.mentions = wireMentions(text, outgoingMentions);
   const attachment: AttachmentStart | null = file && {
     ...request, type: 'attachment_start', attachment: { name: file.name, size: file.size },
   };
@@ -354,7 +376,7 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
             aria-selected={index === selected}
             ref={index === selected ? element => element?.scrollIntoView({ block: 'nearest' }) : undefined}
             onMouseDown={event => event.preventDefault()} onClick={() => select(member)}>
-            <strong>{member.name}</strong><small>{member.word}</small>
+            <strong>{member.id === allMentionID ? '@All' : member.name}</strong><small>{member.word}</small>
           </li>)}
         </ul>}
       </div>
