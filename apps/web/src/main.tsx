@@ -460,7 +460,7 @@ function App() {
         <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')}
           disabled={busy} onClick={() => showDialog({ kind: 'disconnect' })}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5" />
+            <path d="m6 6 12 12M18 6 6 18" />
           </svg>
         </button></div>
     </aside>
@@ -498,9 +498,21 @@ function App() {
           </button>}
         </div>
         <div className="header-actions chat-actions">
-          {ownsActive && <button className="quiet" disabled={busy} onClick={() => showDialog({ kind: 'settings', channelId: online.channel })}>{t('manageChannel')}</button>}
-          {active && active.id !== 'lobby' && !active.direct_peer && <button className="quiet danger-text" disabled={busy}
-            onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>{t('leaveChannel')}</button>}
+          {ownsActive && <button type="button" className="square-action header-picker-trigger" disabled={busy}
+            aria-label={t('channelSettings')} title={t('channelSettings')}
+            onClick={() => showDialog({ kind: 'settings', channelId: online.channel })}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m9.4 4 .6-2h4l.6 2 1.7 1 2-.5 2 3.5-1.4 1.5v2l1.4 1.5-2 3.5-2-.5-1.7 1-.6 2h-4l-.6-2-1.7-1-2 .5-2-3.5 1.4-1.5v-2L3.7 8l2-3.5 2 .5Z" transform="translate(0 1.5)" />
+              <circle cx="12" cy="12" r="2.7" />
+            </svg>
+          </button>}
+          {active && active.id !== 'lobby' && !active.direct_peer && <button type="button" className="square-action leave-channel danger-text"
+            disabled={busy} aria-label={t('leaveChannel')} title={t('leaveChannel')}
+            onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5" />
+            </svg>
+          </button>}
           <LanguageSelect locale={locale} change={setLocale} />
           <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
         </div>
@@ -533,7 +545,7 @@ function App() {
       <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
         canMentionAll={ownsActive || self?.admin === true}
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
-        locale={locale} openMenu={openMenu} send={request} upload={upload} />
+        locale={locale} send={request} upload={upload} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}

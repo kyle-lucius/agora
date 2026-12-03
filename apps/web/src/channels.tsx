@@ -62,8 +62,8 @@ export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate })
           <rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 1 1 8 0v3" />
         </svg>
       </span>}</strong>
-      <small className="channel-description">{channel.direct_peer?.word ?? (channel.id === 'lobby' ? t('hubDescription')
-        : channel.id === skirmishID ? t('skirmishDescription') : channel.description)}</small>
+      <small className="channel-description">{channel.direct_peer?.word ?? (
+        channel.id === 'lobby' || channel.id === skirmishID ? t('hubDescription') : channel.description)}</small>
     </span>
   </>;
 }
@@ -452,14 +452,42 @@ function Modal({ children, close, title, closeLabel, busy, notices, className }:
   children?: ReactNode; close(): void; title: string; closeLabel: string; busy?: boolean; notices?: string[]; className?: string;
 }) {
   const node = useRef<HTMLDialogElement>(null);
+  const closing = useRef(false);
+  const closeTimer = useRef<number | undefined>(undefined);
   const titleId = useId();
   const noticeId = `${titleId}-notice`;
-  useEffect(() => { node.current?.showModal(); }, []);
+  useEffect(() => {
+    node.current?.showModal();
+    return () => window.clearTimeout(closeTimer.current);
+  }, []);
+
+  function dismiss() {
+    const dialog = node.current;
+    if (!dialog || busy || closing.current) return;
+    if (!matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      close();
+      return;
+    }
+    closing.current = true;
+    dialog.dataset.closing = 'true';
+    const animation = dialog.getAnimations().find(animation => animation instanceof CSSAnimation && animation.animationName === 'agora-dialog-out');
+    if (!animation) { close(); return; }
+    const finish = () => {
+      if (closeTimer.current === undefined) return;
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
+      if (dialog.isConnected) close();
+    };
+    // A background tab can stop rendering before the animation finishes.
+    closeTimer.current = window.setTimeout(finish, Number(animation.effect?.getComputedTiming().endTime ?? 0) + 50);
+    void animation.finished.then(finish, finish);
+  }
+
   return <dialog ref={node} className={className} role={notices ? 'alertdialog' : undefined}
-    onCancel={event => { event.preventDefault(); close(); }} aria-labelledby={titleId} aria-describedby={notices ? noticeId : undefined}>
+    onCancel={event => { event.preventDefault(); dismiss(); }} aria-labelledby={titleId} aria-describedby={notices ? noticeId : undefined}>
     <div className="dialog-heading">
       <h2 id={titleId}>{title}</h2>
-      <button type="button" className="dialog-close" aria-label={closeLabel} title={closeLabel} disabled={busy} onClick={close}>
+      <button type="button" className="dialog-close" aria-label={closeLabel} title={closeLabel} disabled={busy} onClick={dismiss}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>

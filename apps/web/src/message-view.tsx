@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   allMentionID, attachmentLimit, draftFits, mentionLabel, reactionEmoji, utf8,
   type Attachment, type AttachmentStart, type Member, type Mention, type MessageRequest, type ReactionEmoji,
@@ -216,14 +216,15 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
 
 type MessageField = HTMLInputElement | HTMLTextAreaElement;
 
-export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, canMentionAll, locale, t, send, upload, openMenu }: {
+export function Composer({ channel, members, requestID, reply, cancelReply, busy, muted, canMentionAll, locale, t, send, upload }: {
   channel: string; members: Member[]; requestID: number; reply: ReplyTarget | null;
   cancelReply(): void; busy: boolean; muted: boolean; t: Translate; send(message: MessageRequest, accepted: () => void): void;
-  canMentionAll: boolean; locale: Locale; openMenu: OpenMenu;
+  canMentionAll: boolean; locale: Locale;
   upload(message: AttachmentStart, file: File, progress: (sent: number) => void, accepted: () => void, failed: () => void): void;
 }) {
   const [text, setText] = useState('');
-  const [markdown, setMarkdown] = useState(false);
+  const [mode, setMode] = useState<'markdown' | 'plain'>();
+  const markdown = mode === 'markdown';
   const multiline = markdown || text.includes('\n');
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [caret, setCaret] = useState<number | null>(null);
@@ -236,6 +237,10 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const input = useRef<MessageField | null>(null);
   const markdownField = useRef<MarkdownDraftHandle>(null);
   const form = useRef<HTMLFormElement>(null);
+  const editorPanel = useRef<HTMLDivElement>(null);
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const previousHeights = useRef<[number, number] | null>(null);
+  const modeAnimations = useRef<Animation[]>([]);
   const selection = useRef<[number, number]>([0, 0]);
   const nextSelection = useRef<[number, number] | null>(null);
   const optionsId = useId();
@@ -257,6 +262,20 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
     else input.current?.setSelectionRange(...range);
   }, []);
   useEffect(restoreSelection, [text, markdown, restoreSelection]);
+
+  useLayoutEffect(() => {
+    const heights = previousHeights.current;
+    previousHeights.current = null;
+    const editor = editorPanel.current;
+    const send = sendButton.current;
+    if (!heights || !editor || !send) return;
+    const elements = [editor, send];
+    const targets = elements.map(element => element.getBoundingClientRect().height);
+    modeAnimations.current = elements.map((element, index) => element.animate([
+        { height: `${heights[index]}px`, overflow: 'clip' },
+        { height: `${targets[index]}px`, overflow: 'clip' },
+    ], { duration: 115, easing: 'cubic-bezier(.2,.75,.3,1)' }));
+  }, [mode]);
 
   const attachMarkdownField = useCallback((field: MarkdownDraftHandle | null) => {
     markdownField.current = field;
@@ -394,15 +413,19 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
     }
   }
 
-  function modeMenu(event: MouseEvent, range: [number, number]) {
-    openMenu(event, [{ label: t(markdown ? 'usePlainText' : 'useMarkdown'), disabled: busy, run: () => {
-      nextSelection.current = range;
-      if (!markdown) {
-        setFile(null);
-        setFileError(undefined);
-      }
-      setMarkdown(!markdown);
-    } }]);
+  function toggleMode(event: MouseEvent, range: [number, number]) {
+    event.preventDefault();
+    if (busy) return;
+    if (editorPanel.current && sendButton.current && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      previousHeights.current = [editorPanel.current.getBoundingClientRect().height, sendButton.current.getBoundingClientRect().height];
+    }
+    modeAnimations.current.forEach(animation => animation.cancel());
+    nextSelection.current = range;
+    if (!markdown) {
+      setFile(null);
+      setFileError(undefined);
+    }
+    setMode(markdown ? 'plain' : 'markdown');
   }
 
   const fieldProps = {
@@ -414,13 +437,13 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
     onFocus: (event: FormEvent<MessageField>) => updateCaret(fieldSelection(event.currentTarget)),
     onBlur: () => updateCaret(null),
     onSelect: (event: FormEvent<MessageField>) => updateCaret(fieldSelection(event.currentTarget)),
-    onContextMenu: (event: MouseEvent<MessageField>) => modeMenu(event, fieldSelection(event.currentTarget)),
+    onContextMenu: (event: MouseEvent<MessageField>) => toggleMode(event, fieldSelection(event.currentTarget)),
     onChange: (event: ChangeEvent<MessageField>) => changeText(event.currentTarget.value, fieldSelection(event.currentTarget)),
     onKeyDown: (event: { nativeEvent: KeyboardEvent }) => keyDown(event.nativeEvent),
   };
 
   return <>
-    <form ref={form} className={`composer${multiline ? ' composer-multiline' : ''}${markdown ? ' composer-markdown' : ''}`} onSubmit={submit}>
+    <form ref={form} data-mode={mode} className={`composer${multiline ? ' composer-multiline' : ''}${markdown ? ' composer-markdown' : ''}`} onSubmit={submit}>
       {reply && <div className="composer-quote">
         <div className="message-quote"><QuoteText quote={reply.quote} /></div>
         <button type="button" className="dialog-close" disabled={busy}
@@ -458,16 +481,18 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
             input.current?.focus();
           }
         }} />
+      </>}
+      <div className="composer-file-slot" inert={markdown}>
         <button type="button" className="quiet square-action attachment-trigger"
-          disabled={busy || muted} aria-label={t('attachFile')} title={t('attachFile')}
+          disabled={markdown || busy || muted} aria-label={t('attachFile')} title={t('attachFile')}
           onClick={() => pickFile.current?.click()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M10 13a4 4 0 0 0 5.7.3l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4.7a4 4 0 0 0-5.7-.3l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7" />
           </svg>
         </button>
-      </>}
-      <div className={`composer-input${reply ? ' with-reply-mention' : ''}`}
-        onContextMenu={markdown ? event => modeMenu(event, markdownField.current?.getSelection() ?? selection.current) : undefined}>
+      </div>
+      <div ref={editorPanel} className={`composer-input${reply ? ' with-reply-mention' : ''}`}
+        onContextMenu={markdown ? event => toggleMode(event, markdownField.current?.getSelection() ?? selection.current) : undefined}>
         {reply && <span className="composer-reply-mention" id={replyMentionId} title={replyLabel}>{replyLabel}</span>}
         {markdown && <div className="markdown-toolbar" role="group" aria-label={t('useMarkdown')}>
           {markdownButtons.map(({ format, label, symbol }) => <button key={format} type="button"
@@ -492,7 +517,7 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
           </li>)}
         </ul>}
       </div>
-      <button type="submit" className="primary square-action" aria-label={t('sendMessage')} title={t('sendMessage')}
+      <button ref={sendButton} type="submit" className="primary square-action" aria-label={t('sendMessage')} title={t('sendMessage')}
         disabled={!canSend} aria-keyshortcuts={multiline ? 'Control+Enter Meta+Enter' : undefined}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />

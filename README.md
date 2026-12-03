@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `1.8`.
+Agora uses `MAJ.MIN` release versions. The current release is `1.9`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -80,7 +80,7 @@ a member's identity and are validated by Host at send time. Channel unread
 counts and mention markers, plus the total in the tab title, are local to the
 page and clear when the channel is viewed in the foreground.
 
-Right-click the message field to switch between plain text and Markdown.
+Right-click the message field to switch directly between plain text and Markdown.
 Markdown uses a multiline editor with formatting buttons. Press Ctrl+Enter
 or Cmd+Enter to send. Switching to Markdown clears any selected attachment.
 Markdown messages support image URLs via `![alt](https://…)` and LaTeX math
