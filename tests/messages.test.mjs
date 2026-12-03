@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions } from '../apps/web/src/messages.ts';
+import { appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions, withAllMentions } from '../apps/web/src/messages.ts';
+import { findMessageLinks } from '../apps/web/src/message-links.ts';
+import { formatMarkdown } from '../apps/web/src/markdown-editing.ts';
 import { isHostOutdated } from '../apps/web/src/protocol.ts';
 
 function message(id, text, fields = {}) {
@@ -53,4 +55,48 @@ test('unread mentions count only for the addressed identity and off-screen messa
   assert.equal(appendUnread(empty, own, state, false), empty);
   assert.deepEqual(appendUnread(empty, called, { self: 'member-1', channel: 'lobby' }, true).get('group'),
     { count: 1, mentioned: false });
+});
+
+test('pats mark the addressed channel unread only when the recipient is not viewing it in the foreground', () => {
+  const empty = new Map();
+  const state = { self: 'member-2', channel: 'group' };
+  const pat = { type: 'pat', channel: 'group', sender: { id: 'author' }, target: { id: state.self } };
+  assert.equal(appendUnread(empty, pat, state, true), empty);
+  assert.deepEqual(appendUnread(empty, pat, state, false).get('group'), { count: 1, mentioned: true });
+  assert.deepEqual(appendUnread(empty, pat, { ...state, channel: 'lobby' }, true).get('group'), { count: 1, mentioned: true });
+  assert.equal(appendUnread(empty, pat, { ...state, self: 'member-3' }, false), empty);
+  assert.equal(appendUnread(empty, pat, { ...state, self: 'author' }, false), empty);
+});
+
+test('message links preserve their text and leave enclosing punctuation outside the anchor', () => {
+  const text = '🙂 看这里：https://例子.测试/说明。\n然后 (https://example.com/wiki/Agora_(project)?a=1&b=2#intro), 或 www.example.org。';
+  assert.deepEqual(findMessageLinks(text).map(({ start, end, href }) => [text.slice(start, end), href]), [
+    ['https://例子.测试/说明', 'https://xn--fsqu00a.xn--0zwm56d/%E8%AF%B4%E6%98%8E'],
+    ['https://example.com/wiki/Agora_(project)?a=1&b=2#intro', 'https://example.com/wiki/Agora_(project)?a=1&b=2#intro'],
+    ['www.example.org', 'https://www.example.org/'],
+  ]);
+  assert.deepEqual(findMessageLinks('[HTTP://[::1]:6766/]'), [{ start: 1, end: 19, href: 'http://[::1]:6766/' }]);
+});
+
+test('message links skip malformed URLs, credentials, other protocols, and email domains', () => {
+  const text = 'https:// https:///path https://%invalid https://example.com:99999 https://example.com@other.test '
+    + 'www. name@www.example.com javascript:alert(1) data:text/html ftp://www.example.com';
+  assert.deepEqual(findMessageLinks(text), []);
+});
+
+test('an @All in a URL path does not become a channel-wide mention', () => {
+  const text = '资料：https://example.com/@All @All 请查看。';
+  const start = text.lastIndexOf('@All');
+  assert.deepEqual(withAllMentions(text, []), [{ id: '@all', start, end: start + 4 }]);
+});
+
+test('Markdown editor formatting preserves selected mentions and positions the selection', () => {
+  const mention = { id: 'recipient', start: 0, end: 3 };
+  assert.deepEqual(formatMarkdown('@小林', [mention], 0, 3, 'bold'), {
+    text: '**@小林**', mentions: [{ ...mention, start: 2, end: 5 }], selection: [2, 5],
+  });
+  assert.equal(formatMarkdown('一\n二', [], 0, 3, 'ordered').text, '1. 一\n2. 二');
+  const { text, selection } = formatMarkdown('Agora', [], 0, 5, 'link');
+  assert.equal(text, '[Agora](https://)');
+  assert.equal(text.slice(...selection), 'https://');
 });

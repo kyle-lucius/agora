@@ -114,7 +114,9 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.deepEqual(await nova.read(), { type: 'attachment_ready', request_id: 21 });
   nova.send({ type: 'attachment_commit', request_id: 21 });
   assert.deepEqual(await nova.read(), { type: 'error', code: 'invalid_attachment', request_id: 21 });
-  nova.send({ ...upload, attachment: file });
+  nova.send({ ...upload, attachment: file, text: '**附件**', markdown: true });
+  assert.deepEqual(await nova.read(), { type: 'error', code: 'invalid_attachment', request_id: 21 });
+  nova.send({ ...upload, attachment: file, text: '附件' });
   assert.equal((await nova.read()).type, 'attachment_ready');
   for (let offset = 0; offset < bytesToSend.length; offset += attachmentChunkLimit) {
     const data = bytesToSend.subarray(offset, offset + attachmentChunkLimit).toString('base64');
@@ -128,6 +130,8 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
     assert.deepEqual(Buffer.concat(chunks.map(part => Buffer.from(part.data, 'base64'))), bytesToSend);
     const delivery = await client.read();
     assert.equal(delivery.type, 'message');
+    assert.equal(delivery.markdown, undefined);
+    assert.equal(delivery.text, '附件');
     assert.deepEqual(delivery.attachment, file);
     assert.equal(delivery.request_id, client === nova ? 21 : undefined);
   }
@@ -136,8 +140,8 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   nova.send({ type: 'create', name: '小组', description: '  项目讨论  ', password: 'test-room', request_id: 1 });
   const group = await nova.read();
   assert.equal(group.request_id, 1);
-  assert.deepEqual(group.channels.map(channel => channel.id), ['lobby', group.channel]);
-  assert.equal(group.channels[1].owner, first.self);
+  assert.deepEqual(group.channels.map(channel => channel.id), ['lobby', 'skirmish', group.channel]);
+  assert.equal(group.channels[2].owner, first.self);
   lin.send({ type: 'discover', request_id: 2 });
   const publicDiscovery = await lin.read();
   assert.equal(publicDiscovery.type, 'discovery');
@@ -165,6 +169,7 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   nova.send({ type: 'message', channel: group.channel, text: '你好，Lin！' });
   const original = await nova.read();
   assert.equal(original.text, '你好，Lin！');
+  assert.equal(original.markdown, undefined);
   assert.equal((await lin.read()).id, original.id);
   const react = { type: 'react', channel: group.channel, message_id: original.id, emoji: '👍', active: true, request_id: 15 };
   lin.send(react);
@@ -184,7 +189,7 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.deepEqual((await nova.read()).reaction, { emoji: '👍', count: 0, own: false });
   assert.equal((await lin.read()).reaction.own, false);
   const mention = { id: linState.self, start: utf8.encode('好，').length, end: utf8.encode('好，@Lin').length };
-  const reply = { type: 'message', channel: group.channel, text: '好，@Lin', reply_to: original.id, mentions: [mention], request_id: 6 };
+  const reply = { type: 'message', channel: group.channel, text: '好，@Lin', reply_to: original.id, mentions: [mention], request_id: 6, markdown: true };
   nova.send({ ...reply, reply_to: 'lobby:1' });
   assert.equal((await nova.read()).code, 'invalid_reply');
   nova.send({ ...reply, mentions: [{ ...mention, start: 1 }] });
@@ -197,6 +202,7 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal(delivered.id, acknowledgment.id);
   assert.notEqual(delivered.id, original.id);
   assert.equal(delivered.text, '@Nova 好，@Lin');
+  assert.equal(delivered.markdown, true);
   assert.equal(delivered.reply_to, original.id);
   assert.deepEqual(delivered.mentions, [
     { id: first.self, start: 0, end: utf8.encode('@Nova').length },
@@ -210,10 +216,10 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await lin.read()).id, addressed.id);
   nova.send({ type: 'update_channel', channel: group.channel, name: '新小组', password_change: true, password: 'new-room', reset_members: true });
   const updated = await nova.read();
-  assert.equal(updated.channels[1].name, '新小组');
+  assert.equal(updated.channels[2].name, '新小组');
   assert.equal(updated.notices, undefined);
   const reset = await lin.read();
-  assert.equal(reset.channels.length, 1);
+  assert.deepEqual(reset.channels.map(channel => channel.id), ['lobby', 'skirmish']);
   const notice = code => [{ channel: group.channel, name: '新小组', code }];
   assert.deepEqual(reset.notices, notice('password_reset'));
   lin.send(react);

@@ -60,6 +60,7 @@ function App() {
   const [error, setError] = useState<MessageKey | ''>('');
   const [hostVersion, setHostVersion] = useState<string>();
   const [messagesByChannel, setMessagesByChannel] = useState(new Map<string, ChatEntry[]>());
+  const [hiddenDirects, setHiddenDirects] = useState(new Set<string>());
   const [reply, setReply] = useState<ReplyTarget | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -89,6 +90,7 @@ function App() {
     pending.current = null;
     setOnline(null);
     setMessagesByChannel(new Map());
+    setHiddenDirects(new Set());
     setReply(null);
     setUnread(new Map());
     setDialog(null);
@@ -137,10 +139,20 @@ function App() {
     if (stream.current && followMessages.current) stream.current.scrollTop = stream.current.scrollHeight;
   }, [messages, online?.channel]);
 
+  function restoreDirectEntry(channel: string) {
+    setHiddenDirects(old => {
+      if (!old.has(channel)) return old;
+      const next = new Set(old);
+      next.delete(channel);
+      return next;
+    });
+  }
+
   function onEvent(event: HostEvent) {
     if (event.type === 'message' || event.type === 'pat') {
       const session = current.current;
       if (session?.channels.some(channel => channel.id === event.channel)) {
+        if (event.type === 'message' && event.sender.id !== session.self) restoreDirectEntry(event.channel);
         setMessagesByChannel(old => cacheMessage(old, event));
         const foreground = isForeground();
         setUnread(old => appendUnread(old, event, session, foreground));
@@ -176,6 +188,11 @@ function App() {
         goToChat(true);
       }
       const ids = new Set(event.channels.map(channel => channel.id));
+      setHiddenDirects(old => {
+        if (!old.size) return old;
+        const remaining = [...old].filter(id => ids.has(id));
+        return remaining.length === old.size ? old : new Set(remaining);
+      });
       setMessagesByChannel(old => {
         const remaining = [...old].filter(([id]) => ids.has(id));
         return remaining.length === old.size ? old : new Map(remaining);
@@ -285,9 +302,21 @@ function App() {
   function request(input: ChannelRequest | MessageRequest | ReactionRequest, complete?: (event: Response) => void) {
     const id = requestId.current = (requestId.current % 0xffffffff) + 1;
     if (!send({ ...input, request_id: id })) return false;
-    pending.current = { id, complete };
+    pending.current = { id, complete: event => {
+      if (input.type === 'open_direct' && event.type === 'state') restoreDirectEntry(event.channel);
+      complete?.(event);
+    } };
     setBusy(true);
     return true;
+  }
+
+  function removeDirectEntry(channel: string) {
+    function hide() {
+      setHiddenDirects(old => new Set(old).add(channel));
+      setUnread(old => clearUnread(old, channel));
+    }
+    if (current.current?.channel === channel) request({ type: 'select', channel: 'lobby' }, hide);
+    else hide();
   }
 
   function upload(input: AttachmentStart, file: File, progress: (sent: number) => void, complete: () => void, failed: () => void) {
@@ -385,7 +414,6 @@ function App() {
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
   const visibleMessageIds = new Set(messages.filter(message => message.type === 'message').map(message => message.id));
-  const customChannel = (channel: typeof active) => Boolean(channel && channel.id !== 'lobby' && !channel.direct_peer);
   function userActions(id: string) {
     return [
       { label: t('privateChat'), disabled: busy, run: () => request({ type: 'open_direct', target: id }, () => showDialog(null)) },
@@ -410,9 +438,11 @@ function App() {
       </div></header>
       <nav aria-label={t('chats')}>
         <p className="list-title">{t('chats')}</p>
-        {online.channels.map(channel => <button key={channel.id} className={`channel ${channel.id === online.channel ? 'selected' : ''}`}
+        {online.channels.filter(channel => !hiddenDirects.has(channel.id)).map(channel => <button key={channel.id} className={`channel ${channel.id === online.channel ? 'selected' : ''}`}
           aria-current={channel.id === online.channel ? 'true' : undefined} disabled={busy}
-          onContextMenu={channel.direct_peer ? event => openMenu(event, userActions(channel.direct_peer!.id)) : customChannel(channel) ? event => openMenu(event, [
+          onContextMenu={channel.direct_peer ? event => openMenu(event, [
+            { label: t('removeDirectEntry'), danger: true, run: () => removeDirectEntry(channel.id) },
+          ]) : channel.id !== 'lobby' ? event => openMenu(event, [
             { label: t('leaveChannel'), danger: true, run: () => showDialog({ kind: 'leave', channelId: channel.id }) },
           ]) : undefined}
           onClick={() => { if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
@@ -503,7 +533,7 @@ function App() {
       <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
         canMentionAll={ownsActive || self?.admin === true}
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
-        send={request} upload={upload} />
+        locale={locale} openMenu={openMenu} send={request} upload={upload} />
     </main>
     {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}

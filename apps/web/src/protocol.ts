@@ -1,7 +1,8 @@
 import { UIError, type MessageKey } from './locales.ts';
 
 export type Member = { id: string; name: string; word: string };
-export type ChannelMember = Member & { muted?: boolean; admin?: boolean };
+export type ChannelTitle = { text: string; color: string };
+export type ChannelMember = Member & { muted?: boolean; admin?: boolean; title?: ChannelTitle };
 export type Channel = { id: string; name?: string; description?: string; locked: boolean; count: number; owner?: string; direct_peer?: Member };
 export type State = {
   type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
@@ -12,11 +13,12 @@ export type Mention = { id: string; start: number; end: number };
 export const allMentionID = '@all';
 export type AttachmentInfo = { name: string; size: number; image_type?: string };
 export type Attachment = AttachmentInfo & { blob?: Blob };
-export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[] };
+export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[]; markdown?: boolean };
 export type Message = MessageRequest & {
   id: string; sender: Member; time: string; request_id?: number; attachment?: Attachment;
   queued?: boolean; offline_delivery?: boolean;
   sender_role?: 'owner' | 'admin';
+  sender_title?: ChannelTitle;
 };
 export type AttachmentStart = Omit<MessageRequest, 'type'> & { type: 'attachment_start'; attachment: AttachmentInfo };
 export type AttachmentEvent = { type: 'attachment_ready'; request_id: number } | { type: 'attachment_chunk'; data: string };
@@ -48,13 +50,16 @@ export type ChannelRequest =
   | { type: 'select' | 'leave' | 'list_bans'; channel: string }
   | { type: 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'unmute' | 'pat'; channel: string; target: string }
   | { type: 'grant_admin' | 'revoke_admin'; channel: string; target: string }
+  | { type: 'set_title'; channel: string; target: string; title: ChannelTitle | null }
   | { type: 'mute'; channel: string; target: string; mute_minutes: number }
   | { type: 'update_channel'; channel: string; name: string; description: string; password: string;
       password_change: boolean; reset_members: boolean };
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 9;
+export const channelProtocol = 12;
+export const skirmishID = 'skirmish';
+export const channelTitleLimit = 64;
 export const attachmentLimit = 5 * 1024 * 1024;
 export const attachmentChunkLimit = 44 * 1024;
 
@@ -128,6 +133,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['channel_banned', 'channelBanned'], ['not_subscribed', 'notSubscribed'], ['hub_required', 'hubRequired'],
   ['owner_required', 'ownerRequired'], ['password_unchanged', 'passwordUnchanged'],
   ['moderator_required', 'moderatorRequired'], ['admin_limit', 'adminLimit'],
+  ['invalid_title', 'invalidChannelTitle'],
   ['invalid_member', 'invalidMember'], ['ban_limit', 'banLimit'], ['ban_not_found', 'banNotFound'],
   ['invalid_reply', 'invalidReply'], ['invalid_mention', 'invalidMention'], ['mention_unavailable', 'mentionUnavailable'],
   ['reply_unavailable', 'originalUnavailable'],

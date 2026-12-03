@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `1.7`.
+Agora uses `MAJ.MIN` release versions. The current release is `1.8`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -41,13 +41,16 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora uses channel protocol 9. Before login, the web client checks the Host
+Agora uses channel protocol 12. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
 subscribed throughout the connection. The sidebar lists subscribed channels.
 Open channel discovery from the add button to browse public channels or include
 private channels. Switching between subscriptions leaves membership intact.
+Skirmish is a permanent public channel without an owner. Every member can
+set or remove titles and kick other members in Skirmish. Anyone who leaves
+or is kicked can rejoin from Discover.
 
 The Users tab in Discover lists online users and can also show up to 96
 recently disconnected identities from the current Host session. Selecting someone immediately
@@ -64,6 +67,10 @@ subscriptions or require everyone except the owner to subscribe again. The
 browser keeps a bounded live message list per subscription in page memory.
 The owner can transfer control from the members dialog or mute a member for
 1, 5, 15, or 60 minutes. Mutes expire automatically or can be lifted early.
+The owner and admins can set or remove a member's colored title badge in the
+members dialog. Admins can edit their own titles and other members' titles
+except the owner's. A title belongs to that channel subscription. New messages
+carry the title assigned at send time.
 
 Replies reference the original message by ID. Host adds a fixed mention of its
 author at the start of the message, including for self-replies. The browser creates a single-line
@@ -72,6 +79,13 @@ An unavailable original is labeled accordingly. Mentions bind selected text to
 a member's identity and are validated by Host at send time. Channel unread
 counts and mention markers, plus the total in the tab title, are local to the
 page and clear when the channel is viewed in the foreground.
+
+Right-click the message field to switch between plain text and Markdown.
+Markdown uses a multiline editor with formatting buttons. Press Ctrl+Enter
+or Cmd+Enter to send. Switching to Markdown clears any selected attachment.
+Markdown messages support image URLs via `![alt](https://…)` and LaTeX math
+via `$…$` inline or separate `$$` lines around a display equation. The Cglish
+interface displays emphasis upright.
 
 ## Identity and transport
 

@@ -1,4 +1,5 @@
 import { allMentionID, utf8, type Mention, type Message, type Pat, type Reaction, type ReactionEmoji, type ReactionEvent, type State } from './protocol.ts';
+import { findMessageLinks } from './message-links.ts';
 
 export type Quote = { author: string; text: string };
 export type ReplyTarget = { id: string; quote: Quote };
@@ -68,7 +69,8 @@ export function updateReactions(messages: ChatEntry[], event: ReactionEvent): Ch
 
 export function appendUnread(unread: Map<string, Unread>, message: Message | Pat, state: State, foreground: boolean) {
   if (message.sender.id === state.self) return unread;
-  if (message.type === 'pat' ? message.target.id !== state.self : foreground && message.channel === state.channel) return unread;
+  if (foreground && message.channel === state.channel) return unread;
+  if (message.type === 'pat' && message.target.id !== state.self) return unread;
   const previous = unread.get(message.channel);
   return new Map(unread).set(message.channel, {
     count: (previous?.count ?? 0) + 1,
@@ -84,11 +86,26 @@ export function wireMentions(text: string, mentions: Mention[]): Mention[] {
   }));
 }
 
+export function textMentions(text: string, mentions: Mention[]): Mention[] {
+  const bytes = utf8.encode(text);
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let textEnd = 0;
+  let byteEnd = 0;
+  return mentions.map(mention => {
+    const start = textEnd + decoder.decode(bytes.subarray(byteEnd, mention.start)).length;
+    textEnd = start + decoder.decode(bytes.subarray(mention.start, mention.end)).length;
+    byteEnd = mention.end;
+    return { id: mention.id, start, end: textEnd };
+  });
+}
+
 export function withAllMentions(text: string, mentions: Mention[]): Mention[] {
+  if (!text.includes('@All')) return mentions;
+  const reserved = [...mentions, ...findMessageLinks(text)];
   const everyone: Mention[] = [];
   for (const { index: start } of text.matchAll(/(?<![\p{Script=Latin}\p{N}\p{M}_@＠])@All(?![\p{Script=Latin}\p{N}\p{M}_])/gu)) {
     const end = start + '@All'.length;
-    if (!mentions.some(mention => mention.start < end && mention.end > start)) {
+    if (!reserved.some(range => range.start < end && range.end > start)) {
       everyone.push({ id: allMentionID, start, end });
     }
   }
