@@ -305,6 +305,19 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
   const validDraft = draftFits(attachment ?? request, requestID, reply ? replyLabel + ' ' : '');
   const canSend = !busy && !muted && Boolean(attachment || text.trim()) && validDraft;
 
+  function attachFile(selectedFile: File) {
+    if (busy || muted || markdown) return;
+    if (selectedFile.size > attachmentLimit) {
+      setFileError('attachmentTooLarge');
+    } else if (utf8.encode(selectedFile.name).length > 255) {
+      setFileError('invalidAttachment');
+    } else {
+      setFile(selectedFile);
+      setFileError(undefined);
+      input.current?.focus();
+    }
+  }
+
   function select(member: Member) {
     if (caret === null) return;
     const label = mentionLabel(member.name);
@@ -470,16 +483,7 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
           const field = event.currentTarget;
           const selectedFile = field.files?.[0];
           field.value = '';
-          if (!selectedFile) return;
-          if (selectedFile.size > attachmentLimit) {
-            setFileError('attachmentTooLarge');
-          } else if (utf8.encode(selectedFile.name).length > 255) {
-            setFileError('invalidAttachment');
-          } else {
-            setFile(selectedFile);
-            setFileError(undefined);
-            input.current?.focus();
-          }
+          if (selectedFile) attachFile(selectedFile);
         }} />
       </>}
       <div className="composer-file-slot" inert={markdown}>
@@ -507,7 +511,12 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
             onTextChange={changeText} onSelection={updateCaret} onKeyDown={keyDown} />
         </Suspense>
           : multiline ? <textarea {...fieldProps} rows={4} />
-          : <input {...fieldProps} role="combobox" aria-expanded={candidates.length > 0} />}
+          : <input {...fieldProps} role="combobox" aria-expanded={candidates.length > 0} onPaste={event => {
+            const image = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
+            if (!image) return;
+            event.preventDefault();
+            attachFile(image);
+          }} />}
         {candidates.length > 0 && <ul id={optionsId} className="mention-options" role="listbox" aria-label={t('mentionMembers')}>
           {candidates.map((member, index) => <li key={member.id} id={`${optionsId}-${index}`} role="option"
             aria-selected={index === selected}
