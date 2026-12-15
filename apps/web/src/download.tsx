@@ -30,10 +30,8 @@ function PlatformIcon({ platform }: { platform: Platform }) {
       {platform === 'Windows' ? (
         <path fill="currentColor" d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z" />
       ) : <>
-        <path fill="#172d43" d="M12 2a4.3 4.3 0 0 1 4.3 4.3v2.5c1.1 1.2 2.7 3.5 3.1 6.4.2 1.2-.6 1.7-1.6 1.2v1.1c0 2.3-2.5 3.8-5.8 3.8s-5.8-1.5-5.8-3.8v-1.1c-1 .5-1.8 0-1.6-1.2.4-2.9 2-5.2 3.1-6.4V6.3A4.3 4.3 0 0 1 12 2Z" />
-        <ellipse cx="12" cy="14.1" rx="4.1" ry="5.2" fill="#fff" />
-        <g fill="#fff"><ellipse cx="10.4" cy="6.5" rx="1.1" ry="1.4" /><ellipse cx="13.6" cy="6.5" rx="1.1" ry="1.4" /></g>
-        <path fill="#ffc34e" d="M9.6 8.6 12 7.7l2.4.9L12 10zM8.2 18.5c1.7 0 3.1 1 3.1 2.1 0 .9-1.4 1.4-3.1 1.4s-3.1-.5-3.1-1.4c0-1.1 1.4-2.1 3.1-2.1Zm7.6 0c1.7 0 3.1 1 3.1 2.1 0 .9-1.4 1.4-3.1 1.4s-3.1-.5-3.1-1.4c0-1.1 1.4-2.1 3.1-2.1Z" />
+        <path fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"
+          d="M12 2.5a4.2 4.2 0 0 1 4.2 4.2v2c1.5 1.6 2.7 4.1 2.8 6.6l-1.4.5v2c0 1.3-.6 2.2-1.8 2.8H8.2c-1.2-.6-1.8-1.5-1.8-2.8v-2L5 15.3c.1-2.5 1.3-5 2.8-6.6v-2A4.2 4.2 0 0 1 12 2.5ZM8 19l-2 2m10-2 2 2m-7.5-14h.01m3 0h.01m-3 2.5 1.5.8 1.5-.8" />
       </>}
     </svg>
   </span>;
@@ -50,23 +48,29 @@ function Downloads() {
       <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
     </div></header>
     <main className="download-page">
-      <div className="entry-heading">
-        <span className="brand-mark large" aria-hidden="true"><i /></span>
-        <h1>{t('downloadTitle')}</h1>
-        <p>{t('downloadIntro')}</p>
-      </div>
-      <div className="download-grid">
-        {downloads.map(item => <section className="download-option" key={item.name}>
-          <PlatformIcon platform={item.name} />
-          <h2>{platformLabel(item.name)}</h2><p>{item.detail}</p>
-          <a className={currentPlatform && currentPlatform !== item.name ? 'primary download-muted' : 'primary'}
-            download href={`${home}downloads/${item.file}`}>{t('downloadPlatform', { platform: platformLabel(item.name) })}</a>
-        </section>)}
-      </div>
+      <section className="download-intro">
+        <div className="entry-heading">
+          <h1>{t('downloadTitle')}</h1>
+          <p>{t('downloadIntro')}</p>
+        </div>
+        <div className="download-options">
+          {downloads.map(item => <section className="download-option" key={item.name}>
+            <PlatformIcon platform={item.name} />
+            <div className="download-release"><h2>{platformLabel(item.name)}</h2><p>{item.detail}</p></div>
+            <a className={currentPlatform && currentPlatform !== item.name ? 'primary download-muted' : 'primary'}
+              download href={`${home}downloads/${item.file}`}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+              </svg>
+              {t('downloadPlatform', { platform: platformLabel(item.name) })}
+            </a>
+          </section>)}
+        </div>
+      </section>
       <section className="instructions">
         <h2>{t('startHost')}</h2>
         <p>{t('startInstructions', { port: defaultHostPort })}</p>
-        <div className="download-grid launch-grid">
+        <div className="launch-list">
           <div className="launch-platform">
             <h3>{platformLabel('Windows')}</h3>
             <p>{t('windowsLaunch')}</p>

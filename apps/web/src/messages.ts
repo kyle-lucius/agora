@@ -10,7 +10,7 @@ export type Unread = { count: number; mentioned: boolean };
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export function quoteMessage(message: Message): Quote {
-  const line = message.text?.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim() || message.attachment?.name || '';
+  const line = message.text?.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim() || message.attachment?.name || message.shared_channel?.name || '';
   let count = 0;
   for (const { index } of segmenter.segment(line)) {
     if (count++ === 48) return { author: message.sender.name, text: line.slice(0, index) + '…' };

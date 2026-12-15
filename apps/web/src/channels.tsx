@@ -1,3 +1,4 @@
+import { ActionIcon, ChannelAction } from './action-icon';
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { channelTitleLimit, skirmishID, utf8, type Channel, type ChannelMember, type ChannelNotice, type ChannelRequest, type ChannelTitle,
   type DiscoveryUser, type Member, type State } from './protocol';
@@ -25,6 +26,7 @@ export type Dialog =
   | { kind: 'add' | 'create' | 'disconnect' }
   | { kind: 'discover'; includePrivate: boolean; channels: Channel[]; users: DiscoveryUser[]; tab: DiscoveryTab }
   | { kind: 'subscribe'; channel: Channel; includePrivate: boolean }
+  | { kind: 'share'; channelId: string; target: string }
   | { kind: 'members' | 'settings' | 'leave'; channelId: string }
   | { kind: 'bans'; channelId: string; bans: Member[] }
   | { kind: 'title'; channelId: string; target: string }
@@ -35,27 +37,31 @@ export function channelTitle(channel: Channel, t: Translate) {
   return channel.direct_peer?.name ?? (channel.id === 'lobby' ? t('lobby') : channel.name ?? '');
 }
 
+export function ChannelAvatar({ channel }: { channel: Channel }) {
+  if (channel.direct_peer) return <PersonalAvatar member={channel.direct_peer} />;
+  return <span className={channel.id === 'lobby' ? 'avatar lobby' : 'avatar'}
+    aria-hidden="true">{channel.id === 'lobby' ?
+    <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+      <path d="M10 10 6 6m8 4 4-4m-8 8-4 4m8-4 4 4" />
+      <circle cx="12" cy="12" r="3" /><circle cx="4.5" cy="4.5" r="1.6" /><circle cx="19.5" cy="4.5" r="1.6" />
+      <circle cx="4.5" cy="19.5" r="1.6" /><circle cx="19.5" cy="19.5" r="1.6" />
+    </svg> : channel.id === skirmishID ? <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {/* Lucide Swords, ISC license. See public/icons/Lucide-LICENSE.txt. */}
+      <path d="m13 19 6-6" />
+      <path d="M14.5 17.5 3.586 6.586A2 2 0 0 1 3 5.172V3h2.172a2 2 0 0 1 1.414.586L17.5 14.5" />
+      <path d="m14.828 6.172 2.586-2.586A2 2 0 0 1 18.828 3H21v2.172a2 2 0 0 1-.586 1.414l-2.586 2.586" />
+      <path d="m16 16 4 4" />
+      <path d="m19 21 2-2" />
+      <path d="m5 14 4 4" />
+      <path d="m5 21-2-2" />
+      <path d="M7.5 16.5 4 20" />
+    </svg> : '#'}</span>;
+}
+
 export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate }) {
   return <>
-    {channel.direct_peer ? <PersonalAvatar member={channel.direct_peer} /> :
-      <span className={channel.id === 'lobby' ? 'avatar lobby' : 'avatar'}
-        aria-hidden="true">{channel.id === 'lobby' ?
-        <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-          <path d="M10 10 6 6m8 4 4-4m-8 8-4 4m8-4 4 4" />
-          <circle cx="12" cy="12" r="3" /><circle cx="4.5" cy="4.5" r="1.6" /><circle cx="19.5" cy="4.5" r="1.6" />
-          <circle cx="4.5" cy="19.5" r="1.6" /><circle cx="19.5" cy="19.5" r="1.6" />
-        </svg> : channel.id === skirmishID ? <svg className="hub-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          {/* Lucide Swords, ISC license. See public/icons/Lucide-LICENSE.txt. */}
-          <path d="m13 19 6-6" />
-          <path d="M14.5 17.5 3.586 6.586A2 2 0 0 1 3 5.172V3h2.172a2 2 0 0 1 1.414.586L17.5 14.5" />
-          <path d="m14.828 6.172 2.586-2.586A2 2 0 0 1 18.828 3H21v2.172a2 2 0 0 1-.586 1.414l-2.586 2.586" />
-          <path d="m16 16 4 4" />
-          <path d="m19 21 2-2" />
-          <path d="m5 14 4 4" />
-          <path d="m5 21-2-2" />
-          <path d="M7.5 16.5 4 20" />
-        </svg> : '#'}</span>}
+    <ChannelAvatar channel={channel} />
     <span className="channel-label">
       <strong>{channelTitle(channel, t)}{channel.locked && <span className="channel-lock" role="img" aria-label={t('locked')}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -68,8 +74,9 @@ export function ChannelLabel({ channel, t }: { channel: Channel; t: Translate })
   </>;
 }
 
-export function ChannelDialog({ dialog, online, active, t, busy, error, show, discover, listBans, submit, disconnect, includeOffline,
+export function ChannelDialog({ party, dialog, online, active, t, busy, error, show, discover, listBans, submit, disconnect, includeOffline,
   openMenu, userActions, menu, closeMenu }: {
+  party(panel: 'library' | 'publishGame'): void;
   dialog: Dialog; online: State; active: Channel | undefined; t: Translate; busy: boolean; error: MessageKey | '';
   show(dialog: Dialog | null): void;
   discover(includePrivate: boolean, tab?: DiscoveryTab, offline?: boolean): void;
@@ -154,9 +161,27 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
   switch (dialog.kind) {
     case 'add':
       title = t('addChat');
-      content = <div className="dialog-stack add-channel-actions">
-        <button className="primary" onClick={() => show({ kind: 'create' })}>{t('createChannel')}</button>
-        <button className="quiet" onClick={() => discover(false)}>{t('discoverChats')}</button>
+      content = <div className="add-channel-actions">
+        <button type="button" onClick={() => show({ kind: 'create' })}>
+          <span className="add-chat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 17a2 2 0 0 1-2 2H8l-4 3V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z" />
+              <path d="M12 8v8m-4-4h8" />
+            </svg>
+          </span>
+          <strong>{t('createChannel')}</strong>
+        </button>
+        <button type="button" onClick={() => discover(false)}>
+          <span className="add-chat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="m15.5 8.5-2 5-5 2 2-5Z" />
+            </svg>
+          </span>
+          <strong>{t('discoverChats')}</strong>
+        </button>
+        <button type="button" onClick={() => party('library')}><span className="add-chat-icon" aria-hidden="true"><ActionIcon icon="game" /></span><strong>{t('party')}</strong></button>
+        <button type="button" onClick={() => party('publishGame')}><span className="add-chat-icon" aria-hidden="true"><ActionIcon icon="upload" /></span><strong>{t('publishGame')}</strong></button>
       </div>;
       break;
     case 'discover': {
@@ -329,6 +354,22 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
       </div>;
       break;
     }
+    case 'share': {
+      const source = online.channels.find(channel => channel.id === dialog.target);
+      const canShare = source && active?.id === dialog.channelId &&
+        (!source.locked || source.owner === online.self || source.admin);
+      title = t('shareChannel');
+      content = <div className="dialog-stack">
+        <p className="channel-prompt share-warning">{source && active ? t('confirmPrivateShare', {
+          name: channelTitle(source, t), chat: channelTitle(active, t),
+        }) : t('channelShareUnavailable')}</p>
+        <button type="button" className="primary" disabled={busy || !canShare}
+          onClick={() => submit({ type: 'share_channel', channel: dialog.channelId, target: dialog.target, confirm_locked: true })}>
+          {t('confirmAction')}
+        </button>
+      </div>;
+      break;
+    }
     case 'disconnect':
       title = t('disconnect');
       content = <div className="dialog-stack">
@@ -355,20 +396,6 @@ export function ChannelDialog({ dialog, online, active, t, busy, error, show, di
     {menu && <ContextMenu menu={menu} close={closeMenu} />}
   </Modal>;
 }
-
-const channelActionPaths = {
-  edit_title: 'M3 5h8l10 10-6 6L3 9V5Zm4 3h.01',
-  chat: 'M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.7-3.6a7.5 7.5 0 1 1 13.8-3.9Z',
-  refresh: 'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
-  subscribe: 'M12 5v14M5 12h14',
-  kick: 'M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5',
-  ban: 'M18.4 18.4 5.6 5.6M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
-  transfer_owner: 'm3 6 4 4 5-6 5 6 4-4-2 12H5L3 6Zm2 15h14',
-  grant_admin: 'M12 22c4-2 8-6 8-12V5l-8-3-8 3v5c0 6 4 10 8 12Zm-3-10h6m-3-3v6',
-  revoke_admin: 'M12 22c4-2 8-6 8-12V5l-8-3-8 3v5c0 6 4 10 8 12Zm-3-10h6',
-  mute: 'M3 9h4l5-4v14l-5-4H3V9Zm13 1 5 5m0-5-5 5',
-  unmute: 'M3 9h4l5-4v14l-5-4H3V9Zm13 0a4 4 0 0 1 0 6m3-8a7 7 0 0 1 0 10',
-};
 
 function MemberTitleForm({ member, t, busy, onSave }: {
   member: ChannelMember; t: Translate; busy: boolean; onSave(title: ChannelTitle | null): void;
@@ -398,21 +425,6 @@ function MemberTitleForm({ member, t, busy, onSave }: {
     <button type="submit" className="primary" disabled={busy}>{t('saveChannel')}</button>
     {member.title && <button type="button" className="quiet danger-text" disabled={busy} onClick={() => onSave(null)}>{t('removeMemberTitle')}</button>}
   </form>;
-}
-
-function ChannelAction({ icon, label, hint, disabled, onClick, type = 'button', primary }: {
-  icon: keyof typeof channelActionPaths; label: string; disabled: boolean;
-  hint?: string;
-  onClick?(): void; type?: 'button' | 'submit'; primary?: boolean;
-}) {
-  const appearance = primary ? 'primary' : icon === 'ban' ? 'quiet danger-text' : 'quiet';
-  const transferClass = icon === 'transfer_owner' ? ' transfer-owner' : '';
-  return <button type={type} className={`channel-action square-action ${appearance}${transferClass}`} aria-label={label} title={hint ?? label}
-    disabled={disabled} onClick={onClick}>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={channelActionPaths[icon]} />
-    </svg>
-  </button>;
 }
 
 const noticeMessages = {
@@ -448,7 +460,7 @@ function MemberLabel({ member, t, own, owner, muted, admin, offline, onNameMenu 
   </>;
 }
 
-function Modal({ children, close, title, closeLabel, busy, notices, className }: {
+export function Modal({ children, close, title, closeLabel, busy, notices, className }: {
   children?: ReactNode; close(): void; title: string; closeLabel: string; busy?: boolean; notices?: string[]; className?: string;
 }) {
   const node = useRef<HTMLDialogElement>(null);

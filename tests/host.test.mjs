@@ -102,7 +102,44 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await nova.read()).members.length, 2);
   const linState = await lin.read();
   assert.equal(linState.members.length, 2);
-  const upload = { type: 'attachment_start', channel: 'lobby', request_id: 21, text: '',
+  // The second player keeps the same server instance after the creator leaves.
+  const html = Buffer.from('<script type="application/agora-server">let n=0;server.on("ping",p=>server.broadcast("pong",++n))</script>' + ' '.repeat(47000));
+  nova.send({type:'party_upload', name:'Counter', limit:2, offset:html.length});
+  for(let offset=0;offset<html.length;offset+=attachmentChunkLimit){
+    assert.equal((await nova.read()).party,offset);
+    nova.send({type:'party_chunk', offset, data:html.subarray(offset,offset+attachmentChunkLimit).toString('base64')});
+  }
+  const [game] = (await nova.read()).party.mine;
+  lin.send({type:'party_remove',target:game});
+  assert.equal((await lin.read()).type,'party_error');
+  nova.send({type:'party_open', target:game});
+  const room = (await nova.read()).party.room;
+  lin.send({type:'party_join', target:room.id});
+  const joinedRoom=(await lin.read()).party;
+  assert.equal(joinedRoom.room.players.length,2);
+  assert.notEqual(joinedRoom.self,linState.self);
+  assert.equal((await nova.read()).party.room.players.length,2);
+  const fileParts=[];
+  for(let offset=0;offset<html.length;offset+=attachmentChunkLimit){
+    lin.send({type:'party_get',target:room.id,offset});
+    fileParts.push(Buffer.from((await lin.read()).data,'base64'));
+  }
+  assert.deepEqual(Buffer.concat(fileParts),html);
+  nova.send({type:'party_input',target:room.id,name:'ping',payload:true});
+  for(const client of [nova,lin])assert.equal((await client.read()).party.packets[0].data,1);
+  nova.send({type:'party_remove',target:game});
+  assert.deepEqual((await nova.read()).party.mine,[]);
+  nova.send({type:'party_leave'});
+  assert.equal((await nova.read()).type,'party_left');
+  assert.equal((await lin.read()).party.room.players[0].id,joinedRoom.self);
+  lin.send({type:'party_input',target:room.id,name:'ping',payload:true});
+  assert.equal((await lin.read()).party.packets[0].data,2);
+  lin.send({type:'party_leave'});
+  assert.equal((await lin.read()).type,'party_left');
+  nova.send({type:'party_list'});
+  assert.deepEqual((await nova.read()).party.rooms,[]);
+
+  const upload = { type: 'attachment_start' , channel: 'lobby', request_id: 21, text: '',
     attachment: { name: 'notes.txt', size: attachmentLimit + 1 } };
   nova.send(upload);
   assert.deepEqual(await nova.read(), { type: 'error', code: 'attachment_too_large', request_id: 21 });
@@ -241,9 +278,15 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await nova.read()).members.length, 3);
   assert.equal((await lin.read()).members.length, 3);
   assert.equal((await third.read()).members.length, 3);
+  lin.send({ type: 'select', channel: 'lobby' });
+  assert.equal((await lin.read()).channel, 'lobby');
   const pat = { type: 'pat', channel: group.channel, target: linState.self, request_id: 22 };
   nova.send(pat);
   const sentPat = await nova.read();
+  const switchedByPat = await lin.read();
+  assert.equal(switchedByPat.type, 'state');
+  assert.equal(switchedByPat.channel, group.channel);
+  assert.equal(switchedByPat.members.length, 3);
   const receivedPat = await lin.read();
   assert.equal(sentPat.type, 'pat');
   assert.equal(sentPat.sender.id, first.self);

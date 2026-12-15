@@ -57,6 +57,7 @@ export function warmCrypto() {
 
 type Callbacks = {
   verified(): void;
+  party(value: {type:string; party:unknown}): void;
   event(value: HostEvent): void;
   closed(message: MessageKey, hostVersion?: string): void;
 };
@@ -93,6 +94,8 @@ export class Connection {
           if (this.phase === 'version') {
             if (event.type === 'attachment_ready' || event.type === 'attachment_chunk') throw new UIError('invalidFrame');
             this.checkVersion(event);
+          } else if (event.type.startsWith('party_') && 'party' in event) {
+            this.callbacks.party(event);
           } else if (event.type === 'attachment_ready') {
             if (this.uploadFrame?.id === event.request_id) this.uploadFrame.finish();
           } else if (event.type === 'attachment_chunk') {

@@ -19,22 +19,23 @@ function MarkdownImage({ src, alt, title }: { src?: string; alt?: string; title?
 }
 
 export default function MarkdownMessage({ message, self }: { message: CachedMessage; self: string }) {
-  const mentions = textMentions(message.text, message.mentions ?? []);
+  const text = message.text ?? '';
+  const mentions = textMentions(text, message.mentions ?? []);
   // The Host prepends a reply mention. Give the Markdown body its own first line.
   const replyMention = message.reply_to && mentions[0]?.start === 0 ? mentions.shift() : undefined;
   const bodyStart = replyMention ? replyMention.end + 1 : 0;
   const marker = `\uE100${crypto.getRandomValues(new Uint32Array(2)).join('x')}x`;
   const marks = mentions.map(({ id, start, end }) => ({
     type: 'element', tagName: id === self || id === allMentionID ? 'mark' : 'strong',
-    properties: { className: ['mention'] }, children: [{ type: 'text', value: message.text.slice(start, end) }],
+    properties: { className: ['mention'] }, children: [{ type: 'text', value: text.slice(start, end) }],
   } satisfies ElementContent));
   let offset = bodyStart;
   let source = '';
   for (const [index, mention] of mentions.entries()) {
-    source += message.text.slice(offset, mention.start) + marker + index + '\uE101';
+    source += text.slice(offset, mention.start) + marker + index + '\uE101';
     offset = mention.end;
   }
-  source += message.text.slice(offset);
+  source += text.slice(offset);
 
   function enhance() {
     function visit(parent: Root | Element, linkify: boolean) {
@@ -62,8 +63,8 @@ export default function MarkdownMessage({ message, self }: { message: CachedMess
 
   return <div className="markdown-message copyable">
     {replyMention && <div className="markdown-reply-mention">
-      {replyMention.id === self ? <mark className="mention">{message.text.slice(0, replyMention.end)}</mark>
-        : <strong className="mention">{message.text.slice(0, replyMention.end)}</strong>}
+      {replyMention.id === self ? <mark className="mention">{text.slice(0, replyMention.end)}</mark>
+        : <strong className="mention">{text.slice(0, replyMention.end)}</strong>}
     </div>}
     <Markdown remarkPlugins={markdownPlugins}
       rehypePlugins={[enhance, [rehypeKatex, { trust: false, maxSize: 16, maxExpand: 200 }]]}

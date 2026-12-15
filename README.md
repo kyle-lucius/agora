@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `1.10`.
+Agora uses `MAJ.MIN` release versions. The current release is `2.0`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -41,7 +41,14 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
-Agora uses channel protocol 12. Before login, the web client checks the Host
+Anyone can share a channel without a password from its sidebar menu. Only
+channel owners and admins can share password-protected channels, after confirming
+the warning. The invitation goes to the open chat and lets recipients join without
+a password. It expires
+when its message leaves the Host’s live message window, the channel closes, or
+its password changes. Channel bans still apply.
+
+Agora uses channel protocol 14. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
@@ -112,3 +119,29 @@ Use the link button to attach one file per message, up to 5 MiB. PNG, JPEG,
 and GIF images within the preview size limits can be viewed in the chat.
 Attachments are held in memory by the recipient’s tab and, while waiting for
 offline delivery, by the Host.
+
+## Agora Party
+
+Run `npm run party` after `npm ci` on Linux or Windows x64. The launcher
+starts the bundled Host on 127.0.0.1:6766 and Vite on 127.0.0.1:5173.
+Open [Quick Play](http://127.0.0.1:5173/agora/?play) to join the first
+available Maze Duel room or create one. Open the link again in a second
+window to play together. [Game library](http://127.0.0.1:5173/agora/?play=library)
+opens the upload and room browser. Both links generate a temporary identity
+per page load and verify the local child Host fingerprint. For a persistent
+identity, use the normal login at /agora/. Ctrl+C stops both services.
+
+Use **Add a space → Agora Party** to open Maze Duel or join a public room.
+A single browser can host two keyboard players. Red uses WASD and Space,
+green uses the arrow keys and M. With two connected browsers each player
+can use either set of keys or touch controls. Joining or leaving starts a
+fresh match. Click the arena to focus it. Turn left or right and drive
+forward or backward. Shots bounce and can knock out their owner. Collect
+a lightning tile for a short speed boost. Against an inner maze wall, turn
+12–32° away from straight on. A purple dot marks the exit for a shot that
+can cross that wall once. Subsequent hits bounce as usual. The last player standing scores
+a point and each round gets a new maze. The globe button changes the local
+game language without rejoining. Use **Upload game** for self-contained UTF-8 HTML files.
+See the [Chinese author guide](party/README.md), [example](party/counter.html)
+and [TypeScript declarations](party/agora-party.d.ts). Use HTTPS or localhost
+for Web Crypto digest checks. Only run games you trust.

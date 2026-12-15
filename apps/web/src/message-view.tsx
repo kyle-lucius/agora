@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   allMentionID, attachmentLimit, draftFits, mentionLabel, reactionEmoji, utf8,
@@ -76,7 +77,7 @@ function appendLinkedText(parts: ReactNode[], text: string, start: number, end: 
 }
 
 function messageText(message: CachedMessage, self: string): ReactNode {
-  const { text, mentions } = message;
+  const { text = '', mentions } = message;
   const links = findMessageLinks(text);
   if (!links.length && !mentions?.length) return text;
   const parts: ReactNode[] = [];
@@ -138,10 +139,13 @@ function positionReactionTooltip(event: { currentTarget: HTMLElement }) {
   pill.style.setProperty('--reaction-tooltip-space', `${Math.max(above, below) - 4}px`);
 }
 
-export function MessageBubble({ message, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled, openMenu, userActions }: {
+export function MessageBubble({ message, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled, openMenu, userActions,
+  sharedChannelJoined, onOpenSharedChannel, children }: {
+  children?: ReactNode;
   message: CachedMessage; self: string; locale: Locale; t: Translate;
   onReply(): void; onReact(emoji: ReactionEmoji, active: boolean): void; onJump?: () => void;
   busy: boolean; reactionsDisabled: boolean;
+  sharedChannelJoined: boolean; onOpenSharedChannel?: () => void;
   openMenu: OpenMenu; userActions(id: string): MenuAction[];
 }) {
   const picker = useRef<HTMLDivElement>(null);
@@ -203,6 +207,14 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
         <MarkdownMessage message={message} self={self} />
       </Suspense> : <p className="copyable">{messageText(message, self)}</p>)}
       {message.attachment && <MessageAttachment file={message.attachment} t={t} />}
+      {message.shared_channel && <div className="shared-channel">
+        <small>{t(message.shared_channel.locked ? 'sharedPrivateChannel' : 'sharedChannel')}</small>
+        <strong className="copyable" dir="auto">{message.shared_channel.name}</strong>
+        <button type="button" className="quiet" disabled={busy} onClick={onOpenSharedChannel}>
+          {t(sharedChannelJoined ? 'openSharedChannel' : 'joinSharedChannel')}
+        </button>
+      </div>}
+      {children}
       <div className="message-meta">
         {message.queued && <small>{t('directQueued')}</small>}
         <time dateTime={message.time}><span className="copyable">
@@ -294,16 +306,23 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
     ]
     : [];
   const selected = Math.min(choice, candidates.length - 1);
-  const request: MessageRequest = { type: 'message', channel, text };
-  if (markdown) request.markdown = true;
-  if (reply) request.reply_to = reply.id;
   const outgoingMentions = useMemo(() => canMentionAll ? withAllMentions(text, mentions) : mentions, [text, mentions, canMentionAll]);
-  if (outgoingMentions.length) request.mentions = wireMentions(text, outgoingMentions);
+  const request = messageRequest(text, outgoingMentions);
   const attachment: AttachmentStart | null = !markdown && file ? {
     ...request, type: 'attachment_start', attachment: { name: file.name, size: file.size },
   } : null;
-  const validDraft = draftFits(attachment ?? request, requestID, reply ? replyLabel + ' ' : '');
+  const replyPrefix = reply ? replyLabel + ' ' : '';
+  const validDraft = draftFits(attachment ?? request, requestID, replyPrefix);
   const canSend = !busy && !muted && Boolean(attachment || text.trim()) && validDraft;
+
+  function messageRequest(body: string, boundMentions: Mention[]): MessageRequest {
+    return {
+      type: 'message', channel, text: body,
+      ...(markdown && { markdown: true }),
+      ...(reply && { reply_to: reply.id }),
+      ...(boundMentions.length && { mentions: wireMentions(body, boundMentions) }),
+    };
+  }
 
   function attachFile(selectedFile: File) {
     if (busy || muted || markdown) return;
@@ -341,7 +360,19 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSend) return;
+    if (busy || muted) return;
+    let outgoing = request;
+    const editor = markdownField.current;
+    // A paste can reach CodeMirror before React commits the corresponding draft.
+    if (markdown && editor) {
+      const body = editor.getText();
+      if (body !== text) {
+        const [, end] = editor.getSelection();
+        const bound = updateMentions(text, body, mentions, end);
+        outgoing = messageRequest(body, canMentionAll ? withAllMentions(body, bound) : bound);
+      }
+    }
+    if ((!attachment && !outgoing.text.trim()) || !draftFits(attachment ?? outgoing, requestID, replyPrefix)) return;
     const accepted = () => {
       setText('');
       setMentions([]);
@@ -355,7 +386,7 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
       setSentBytes(0);
       upload(attachment, file, setSentBytes, accepted, () => setSentBytes(null));
     } else {
-      send(request, accepted);
+      send(outgoing, accepted);
     }
   }
 
@@ -528,9 +559,7 @@ export function Composer({ channel, members, requestID, reply, cancelReply, busy
       </div>
       <button ref={sendButton} type="submit" className="primary square-action" aria-label={t('sendMessage')} title={t('sendMessage')}
         disabled={!canSend} aria-keyshortcuts={multiline ? 'Control+Enter Meta+Enter' : undefined}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13" />
-        </svg>
+        <ActionIcon icon="send" />
       </button>
     </form>
     {fileError && <small className="chat-error error" role="alert">{t(fileError)}</small>}

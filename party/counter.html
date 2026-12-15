@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>大家一起数</title>
+<style>
+  body { display:grid; min-height:100vh; place-content:center; margin:0; background:#13243a; color:white; font:20px system-ui; text-align:center }
+  :lang(ccXH) h1 {font-family:Cglish,system-ui}
+  output { font:bold 80px monospace; margin:20px }
+  button { border:0; border-radius:12px; background:#6ce6ba; padding:12px; font:inherit }
+</style>
+<h1>大家一起数</h1>
+<output>0</output>
+<button disabled>＋1</button>
+<script type="application/agora-server">
+  let count = 0;
+  server.on('increment', () => { count++ });
+  server.tick(5, () => server.broadcast('count', count));
+</script>
+<script>
+  const client = AgoraParty.client;
+  const button = document.querySelector('button');
+  const messages = {
+    'zh-CN': { title: '大家一起数' }, 'zh-HK': { title: '大家一起數' },
+    en: { title: 'Count together' }, de: { title: 'Gemeinsam zählen' },
+    ccXH: { title: 'dA jIA yI qI shU' }
+  };
+  function renderTitle() {
+    document.title = document.querySelector('h1').textContent = client.t(messages, 'title');
+  }
+  client.on('languagechange', renderTitle);
+  client.on('count', n => { document.querySelector('output').value = n });
+  client.ready().then(() => {
+    renderTitle();
+    button.disabled = false;
+    button.onclick = () => client.send('increment');
+  });
+</script>
+</html>

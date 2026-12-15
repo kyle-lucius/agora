@@ -1,25 +1,28 @@
+import { ActionIcon } from './action-icon';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './disable-native-context-menu';
 import { agoraVersion, Brand, home } from './brand';
 import { PersonalAvatar } from './avatar';
-import { ContextMenu, type Menu, type OpenMenu } from './context-menu';
+import { ContextMenu, type Menu, type MenuAction, type OpenMenu } from './context-menu';
 import { Connection, warmCrypto } from './connection';
-import { ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
+import { ChannelAvatar, ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
   type AttachmentStart,
-  type Bans, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type Pat,
+  type Bans, type Channel, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type Pat,
   type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { ThemeSelect, useTheme } from './theme';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
 import { cacheMessage, appendUnread, quoteMessage, updateReactions, type ChatEntry, type ReplyTarget, type Unread } from './messages';
+import { useParty } from './party';
 import './style.css';
 
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
 type Response = State | Discovery | Bans | Message | Pat | ReactionEvent;
 const emptyMessages: ChatEntry[] = [];
+const exampleHostAddress = `192.168.1.20:${defaultHostPort}`;
 
 function isForeground() {
   return document.visibilityState === 'visible' && document.hasFocus();
@@ -32,8 +35,13 @@ function clearUnread(unread: Map<string, Unread>, channel: string) {
   return next;
 }
 
+// Only the local Party launcher supplies the fingerprint of its child Host.
+const localPin = import.meta.env.DEV && location.hostname === '127.0.0.1'
+  ? import.meta.env.VITE_PARTY_PIN : undefined;
+const play = localPin ? new URLSearchParams(location.search).get('play') : null;
+
 function goToChat(active: boolean) {
-  history.replaceState(null, '', active ? '#/app' : home);
+  history.replaceState(null, '', active ? '#/app' : home + (play === null ? '' : location.search));
 }
 
 function App() {
@@ -47,6 +55,10 @@ function App() {
   const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal);
   const { theme, changeTheme } = useTheme();
   const connection = useRef<Connection | null>(null);
+  const party = useParty(t, locale, setLocale, input => connection.current?.send(input));
+  const guest = useRef(false);
+  const receiver = useRef(party.receive);
+  receiver.current = party.receive;
   const current = useRef<State | null>(null);
   const pending = useRef<{ id: number; complete?: (event: Response) => void; failed?: () => void } | null>(null);
   const requestId = useRef(0);
@@ -82,9 +94,23 @@ function App() {
   const drag = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const stream = useRef<HTMLDivElement>(null);
   const followMessages = useRef(true);
+  const pokeFlash = useRef<HTMLDivElement>(null);
+  const pokeAnimation = useRef<Animation | null>(null);
+
+  function flashPoke() {
+    const overlay = pokeFlash.current;
+    if (!overlay || pokeAnimation.current?.playState === 'running') return;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    pokeAnimation.current = overlay.animate(
+      reducedMotion ? [{ opacity: 1 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
+      { duration: 1000, easing: 'ease-out' },
+    );
+  }
 
   function disconnect(message: MessageKey | '' = '', version?: string) {
     connection.current?.close();
+    guest.current = false;
+    party.reset();
     connection.current = null;
     current.current = null;
     pending.current = null;
@@ -98,6 +124,8 @@ function App() {
     setIncludeOffline(false);
     setNotices([]);
     setBusy(false);
+    pokeAnimation.current?.cancel();
+    pokeAnimation.current = null;
     drag.current = null;
     setResizing(false);
     setChallenge('');
@@ -118,7 +146,7 @@ function App() {
     document.addEventListener('visibilitychange', readCurrentChannel);
     function readCurrentChannel() {
       const channel = current.current?.channel;
-      if (channel && isForeground()) setUnread(old => clearUnread(old, channel));
+      if (channel && !party.playing.current && isForeground()) setUnread(old => clearUnread(old, channel));
     }
     function clearSession() {
       setPasscode('');
@@ -154,8 +182,9 @@ function App() {
       if (session?.channels.some(channel => channel.id === event.channel)) {
         if (event.type === 'message' && event.sender.id !== session.self) restoreDirectEntry(event.channel);
         setMessagesByChannel(old => cacheMessage(old, event));
-        const foreground = isForeground();
+        const foreground = !party.playing.current && isForeground();
         setUnread(old => appendUnread(old, event, session, foreground));
+        if (event.type === 'pat' && event.target.id === session.self) flashPoke();
         if (event.type === 'message' && event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
       }
     }
@@ -186,6 +215,10 @@ function App() {
         setError('');
         setPhase('chat');
         goToChat(true);
+        if (guest.current) {
+          if (play === 'library') party.open('library');
+          else party.quickPlay();
+        }
       }
       const ids = new Set(event.channels.map(channel => channel.id));
       setHiddenDirects(old => {
@@ -197,7 +230,7 @@ function App() {
         const remaining = [...old].filter(([id]) => ids.has(id));
         return remaining.length === old.size ? old : new Map(remaining);
       });
-      const foreground = isForeground();
+      const foreground = !party.playing.current && isForeground();
       setUnread(old => {
         const remaining = [...old].filter(([id]) => ids.has(id));
         const joined = remaining.length === old.size ? old : new Map(remaining);
@@ -240,16 +273,31 @@ function App() {
   }
   useEffect(loadEngine, []);
 
+  useEffect(() => {
+    if (cryptoReady && play !== null) startConnection('127.0.0.1:6766', localPin, true);
+  }, [cryptoReady]);
+
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    startConnection(address, fingerprint, false);
+  }
+
+  function startConnection(address: string, fingerprint: string, temporary: boolean) {
     if (!cryptoReady || connection.current) return;
     try {
       const endpoint = addressForHost(address);
       const pin = normalizeFingerprint(fingerprint);
       setError('');
       connection.current = new Connection(endpoint, pin, {
-        verified: () => setPhase('identity'),
+        verified: () => {
+          if (!temporary) return setPhase('identity');
+          guest.current = true;
+          setPhase('authenticating');
+          const player = 'P-' + crypto.randomUUID().slice(0, 6);
+          connection.current?.authenticate(player, crypto.randomUUID());
+        },
         event: onEvent,
+        party: event => void receiver.current(event),
         closed: disconnect,
       });
       setPhase('connecting');
@@ -303,6 +351,7 @@ function App() {
     const id = requestId.current = (requestId.current % 0xffffffff) + 1;
     if (!send({ ...input, request_id: id })) return false;
     pending.current = { id, complete: event => {
+      if (event.type === 'state' && ['open_direct','create','subscribe','join_shared_channel','select'].includes(input.type)) party.focus(false);
       if (input.type === 'open_direct' && event.type === 'state') restoreDirectEntry(event.channel);
       complete?.(event);
     } };
@@ -367,44 +416,46 @@ function App() {
         <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
       </div></header>
       <main className="login">
-        <div className="entry-heading"><span className="brand-mark large" aria-hidden="true"><i /></span>
-          <h1>{t(phase === 'takeover' ? 'takeover' : phase === 'identity' ? 'identity' : 'joinChat')}</h1>
-          <p>{t(phase === 'identity' ? 'verified' : phase === 'takeover' ? 'takeoverIntro' : 'connectIntro')}</p>
+        <div className="login-panel">
+          <div className="entry-heading">
+            <h1>{t(phase === 'takeover' ? 'takeover' : phase === 'identity' ? 'identity' : 'joinChat')}</h1>
+            <p>{t(phase === 'identity' ? 'verified' : phase === 'takeover' ? 'takeoverIntro' : 'connectIntro')}</p>
+          </div>
+          {phase === 'address' && <form onSubmit={connect} autoComplete="off">
+            <label>{t('hostAddress')}
+              <input value={address} onChange={e => setAddress(e.target.value)} onPaste={event => {
+                const copied = hostAddressFromPaste(event.clipboardData.getData('text'));
+                if (copied) {
+                  event.preventDefault();
+                  setAddress(copied);
+                }
+              }} placeholder={exampleHostAddress}
+                aria-describedby="host-address-hint" required spellCheck={false} />
+              <small id="host-address-hint">{t('hostPortHint', { port: defaultHostPort })}</small>
+            </label>
+            <label>{t('hostFingerprint')}
+              <FingerprintInput value={fingerprint} change={setFingerprint}
+                invalid={error === 'invalidFingerprint'} reject={() => setError('invalidFingerprint')} />
+              <small id="fingerprint-hint">{t('fingerprintHint')}</small>
+            </label>
+            <button className="primary" disabled={!cryptoReady}>{t('connectHost')}</button>
+            {!cryptoReady && (error ? <button type="button" className="quiet" onClick={loadEngine}>{t('reloadCrypto')}</button> :
+              <span className="muted" role="status">{t('loadingCrypto')}</span>)}
+          </form>}
+          {phase === 'identity' && <form onSubmit={login} autoComplete="off">
+            <label>{t('username')}<input value={name} onChange={e => setName(e.target.value)} required autoComplete="off" /></label>
+            <label>{t('passcode')}<input type="password" value={passcode} onChange={e => setPasscode(e.target.value)} required autoComplete="off" /></label>
+            <small>{t('passcodeHint')}</small>
+            <button className="primary">{t('enterLobby')}</button>
+          </form>}
+          {phase === 'takeover' && <><p>{t('takeoverHint')}</p>
+            <button className="primary" onClick={takeOver}>{t('confirmTakeover')}</button></>}
+          {(phase === 'connecting' || phase === 'authenticating') && <p role="status">{t(phase)}</p>}
+          {phase !== 'address' && <button className="quiet" onClick={() => disconnect()}>{t('cancel')}</button>}
+          {error && <p className="error" role="alert">{t(error, { host: hostVersion ?? '', web: agoraVersion })}</p>}
+          {(error === 'hostOutdated' || error === 'hostVersionUnavailable') &&
+            <a className="primary" href={home + 'host/'}>{t('downloadHost')}</a>}
         </div>
-        {phase === 'address' && <form onSubmit={connect} autoComplete="off">
-          <label>{t('hostAddress')}
-            <input value={address} onChange={e => setAddress(e.target.value)} onPaste={event => {
-              const copied = hostAddressFromPaste(event.clipboardData.getData('text'));
-              if (copied) {
-                event.preventDefault();
-                setAddress(copied);
-              }
-            }} placeholder={`192.168.1.20:${defaultHostPort}`}
-              aria-describedby="host-address-hint" required spellCheck={false} />
-            <small id="host-address-hint">{t('hostPortHint', { port: defaultHostPort })}</small>
-          </label>
-          <label>{t('hostFingerprint')}
-            <FingerprintInput value={fingerprint} change={setFingerprint}
-              invalid={error === 'invalidFingerprint'} reject={() => setError('invalidFingerprint')} />
-            <small id="fingerprint-hint">{t('fingerprintHint')}</small>
-          </label>
-          <button className="primary" disabled={!cryptoReady}>{t('connectHost')}</button>
-          {!cryptoReady && (error ? <button type="button" className="quiet" onClick={loadEngine}>{t('reloadCrypto')}</button> :
-            <span className="muted" role="status">{t('loadingCrypto')}</span>)}
-        </form>}
-        {phase === 'identity' && <form onSubmit={login} autoComplete="off">
-          <label>{t('username')}<input value={name} onChange={e => setName(e.target.value)} required autoComplete="off" /></label>
-          <label>{t('passcode')}<input type="password" value={passcode} onChange={e => setPasscode(e.target.value)} required autoComplete="off" /></label>
-          <small>{t('passcodeHint')}</small>
-          <button className="primary">{t('enterLobby')}</button>
-        </form>}
-        {phase === 'takeover' && <><p>{t('takeoverHint')}</p>
-          <button className="primary" onClick={takeOver}>{t('confirmTakeover')}</button></>}
-        {(phase === 'connecting' || phase === 'authenticating') && <p role="status">{t(phase)}</p>}
-        {phase !== 'address' && <button className="quiet" onClick={() => disconnect()}>{t('cancel')}</button>}
-        {error && <p className="error" role="alert">{t(error, { host: hostVersion ?? '', web: agoraVersion })}</p>}
-        {(error === 'hostOutdated' || error === 'hostVersionUnavailable') &&
-          <a className="primary" href={home + 'host/'}>{t('downloadHost')}</a>}
       </main>
       <footer className="entry-footer">{t('footer')}</footer>
     </div>;
@@ -413,7 +464,26 @@ function App() {
   const active = online.channels.find(channel => channel.id === online.channel);
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
+  const { self: identityID, channel: currentChatID } = online;
   const visibleMessageIds = new Set(messages.filter(message => message.type === 'message').map(message => message.id));
+  function channelActions(channel: Channel): MenuAction[] {
+    if (channel.direct_peer) return [
+      { label: t('removeDirectEntry'), danger: true, run: () => removeDirectEntry(channel.id) },
+    ];
+    const actions: MenuAction[] = [];
+    if (!channel.locked || channel.owner === identityID || channel.admin) actions.push({
+      label: t('shareChannel'), disabled: busy || self?.muted,
+      run: () => {
+        if (channel.locked) showDialog({ kind: 'share', channelId: currentChatID, target: channel.id });
+        else request({ type: 'share_channel', channel: currentChatID, target: channel.id });
+      },
+    });
+    if (channel.id !== 'lobby') actions.push({
+      label: t('leaveChannel'), danger: true, run: () => showDialog({ kind: 'leave', channelId: channel.id }),
+    });
+    return actions;
+  }
+
   function userActions(id: string) {
     return [
       { label: t('privateChat'), disabled: busy, run: () => request({ type: 'open_direct', target: id }, () => showDialog(null)) },
@@ -434,18 +504,28 @@ function App() {
     style={sidebarWidth === undefined ? undefined : { '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
     <aside className="sidebar" ref={sidebar}>
       <header><Brand linked={false} /><div className="header-actions">
-        <button className="icon-button" aria-label={t('addChat')} title={t('addChat')} disabled={busy} onClick={() => showDialog({ kind: 'add' })}>＋</button>
+        <button className="square-action header-picker-trigger" aria-label={t('addChat')} title={t('addChat')} disabled={busy} onClick={() => showDialog({ kind: 'add' })}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
       </div></header>
       <nav aria-label={t('chats')}>
         <p className="list-title">{t('chats')}</p>
-        {online.channels.filter(channel => !hiddenDirects.has(channel.id)).map(channel => <button key={channel.id} className={`channel ${channel.id === online.channel ? 'selected' : ''}`}
-          aria-current={channel.id === online.channel ? 'true' : undefined} disabled={busy}
-          onContextMenu={channel.direct_peer ? event => openMenu(event, [
-            { label: t('removeDirectEntry'), danger: true, run: () => removeDirectEntry(channel.id) },
-          ]) : channel.id !== 'lobby' ? event => openMenu(event, [
-            { label: t('leaveChannel'), danger: true, run: () => showDialog({ kind: 'leave', channelId: channel.id }) },
-          ]) : undefined}
-          onClick={() => { if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
+        {party.room && <button className={`channel ${party.active ? 'selected' : ''}`} onClick={() => party.focus(true)}
+          aria-current={party.active ? 'true' : undefined}>
+          <span className="avatar"><ActionIcon icon="game" className="hub-icon" /></span>
+          <span className="channel-label"><strong>{party.title(party.room.game)}</strong>
+            <small className="channel-description">{t('party')}</small></span>
+          <span className="count">{party.room.players.length}/{party.room.game.limit}</span>
+        </button>}
+        {online.channels.filter(channel => !hiddenDirects.has(channel.id)).map(channel => <button key={channel.id} className={`channel ${!party.active && channel.id === online.channel ? 'selected' : ''}`}
+          aria-current={!party.active && channel.id === online.channel ? 'true' : undefined} disabled={busy}
+          onContextMenu={event => {
+            const actions = channelActions(channel);
+            if (actions.length) openMenu(event, actions);
+          }}
+          onClick={() => { party.focus(false); setUnread(old => clearUnread(old, channel.id)); if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
           <ChannelLabel channel={channel} t={t} />
           {unread.has(channel.id) && <span className="unread-count" aria-label={t(
             unread.get(channel.id)?.mentioned ? 'unreadMention' : 'unreadMessages',
@@ -484,8 +564,9 @@ function App() {
         drag.current = null;
         setResizing(false);
       }} />
-    <main className="conversation">
+    <main className="conversation" style={party.active ? {display:"none"} : undefined}>
       <header className="chat-header">
+        {active && <ChannelAvatar channel={active} />}
         <div className="channel-label"><strong onContextMenu={active?.direct_peer
           ? event => openMenu(event, userActions(active.direct_peer!.id)) : undefined}>{active && channelTitle(active, t)}
           {active?.direct_peer && <span className={`presence-dot ${active.count > 1 ? 'online' : 'offline'}`}
@@ -509,9 +590,7 @@ function App() {
           {active && active.id !== 'lobby' && !active.direct_peer && <button type="button" className="square-action leave-channel danger-text"
             disabled={busy} aria-label={t('leaveChannel')} title={t('leaveChannel')}
             onClick={() => showDialog({ kind: 'leave', channelId: active.id })}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M10 17l5-5-5-5m5 5H3m10-8h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-5" />
-            </svg>
+            <ActionIcon icon="kick" />
           </button>}
           <LanguageSelect locale={locale} change={setLocale} />
           <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
@@ -522,7 +601,7 @@ function App() {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
           followMessages.current = scrollHeight - scrollTop - clientHeight <= 24;
         }}>
-        <div className="chat-notice">{t('history')}</div>
+        <div className="chat-notice history-notice">{t('history')}</div>
         {messages.map(message => {
           if (message.type === 'pat') return <div key={message.id}
             className={`chat-notice pat-notice${message.target.id === online.self ? ' addressed' : ''}`}>
@@ -531,13 +610,24 @@ function App() {
               : t('patReceived', { name: message.sender.name })}
           </div>;
           const { id, reply_to: originalId } = message;
+          const shared = message.shared_channel;
+          const joined = shared && online.channels.some(channel => channel.id === shared.id);
+          const invitation = /^Agora Party · .+ #([a-f0-9]{20})$/.exec(message.text ?? '');
           return <MessageBubble key={id} busy={busy}
             message={message} self={online.self} locale={locale} t={t}
             openMenu={openMenu} userActions={userActions}
             reactionsDisabled={Boolean(self?.muted || (active?.direct_peer && active.count < 2))}
             onReply={() => setReply({ id, quote: quoteMessage(message) })}
             onReact={(emoji, active) => request({ type: 'react', channel: online.channel, message_id: id, emoji, active })}
-            onJump={originalId && visibleMessageIds.has(originalId) ? () => jumpToMessage(originalId) : undefined} />;
+            sharedChannelJoined={Boolean(joined)} onOpenSharedChannel={shared && (() => {
+              if (joined) request({ type: 'select', channel: shared.id });
+              else request({ type: 'join_shared_channel', channel: message.channel, message_id: id });
+            })}
+            onJump={originalId && visibleMessageIds.has(originalId) ? () => jumpToMessage(originalId) : undefined}>
+            {invitation && <button className="quiet party-card" disabled={busy} onClick={() => party.open('library', invitation[1])}>
+              <ActionIcon icon="game" />{t('joinRoom')}
+            </button>}
+          </MessageBubble>;
         })}
       </div>
       {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
@@ -547,7 +637,8 @@ function App() {
         requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
         locale={locale} send={request} upload={upload} />
     </main>
-    {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
+    {party.view(online, error, busy, <ThemeSelect locale={locale} theme={theme} change={changeTheme} />, (channel, text, done) => request({type:'message', channel, text}, done))}
+    {dialog && <ChannelDialog party={panel => {showDialog(null); party.open(panel, '', () => showDialog({ kind: 'add' }))}} key={dialog.kind} dialog={dialog} online={online} active={active}
       t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}
       openMenu={openMenu} userActions={userActions} menu={menu} closeMenu={closeMenu}
       disconnect={() => disconnect()}
@@ -557,6 +648,7 @@ function App() {
       })} />}
     {!dialog && menu && <ContextMenu menu={menu} close={closeMenu} />}
     {!busy && notices.length > 0 && <ChannelNoticeDialog notices={notices} t={t} close={() => setNotices([])} />}
+    <div ref={pokeFlash} className="poke-flash" aria-hidden="true" />
   </div>;
 }
 

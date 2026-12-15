@@ -3,7 +3,7 @@ import { UIError, type MessageKey } from './locales.ts';
 export type Member = { id: string; name: string; word: string };
 export type ChannelTitle = { text: string; color: string };
 export type ChannelMember = Member & { muted?: boolean; admin?: boolean; title?: ChannelTitle };
-export type Channel = { id: string; name?: string; description?: string; locked: boolean; count: number; owner?: string; direct_peer?: Member };
+export type Channel = { id: string; name?: string; description?: string; locked: boolean; count: number; owner?: string; admin?: boolean; direct_peer?: Member };
 export type State = {
   type: 'state'; protocol: number; self: string; channel: string; channels: Channel[];
   members: ChannelMember[]; request_id?: number; notices?: ChannelNotice[];
@@ -14,7 +14,9 @@ export const allMentionID = '@all';
 export type AttachmentInfo = { name: string; size: number; image_type?: string };
 export type Attachment = AttachmentInfo & { blob?: Blob };
 export type MessageRequest = { type: 'message'; channel: string; text: string; reply_to?: string; mentions?: Mention[]; markdown?: boolean };
-export type Message = MessageRequest & {
+export type ChannelShare = { id: string; name: string; locked: boolean };
+export type Message = Omit<MessageRequest, 'text'> & {
+  text?: string; shared_channel?: ChannelShare;
   id: string; sender: Member; time: string; request_id?: number; attachment?: Attachment;
   queued?: boolean; offline_delivery?: boolean;
   sender_role?: 'owner' | 'admin';
@@ -47,6 +49,8 @@ export type ChannelRequest =
   | { type: 'open_direct'; target: string }
   | { type: 'create'; name: string; description: string; password: string }
   | { type: 'subscribe'; channel: string; password?: string }
+  | { type: 'share_channel'; channel: string; target: string; confirm_locked?: true }
+  | { type: 'join_shared_channel'; channel: string; message_id: string }
   | { type: 'select' | 'leave' | 'list_bans'; channel: string }
   | { type: 'kick' | 'ban' | 'unban' | 'transfer_owner' | 'unmute' | 'pat'; channel: string; target: string }
   | { type: 'grant_admin' | 'revoke_admin'; channel: string; target: string }
@@ -57,7 +61,7 @@ export type ChannelRequest =
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 12;
+export const channelProtocol = 14;
 export const skirmishID = 'skirmish';
 export const channelTitleLimit = 64;
 export const attachmentLimit = 5 * 1024 * 1024;
@@ -128,6 +132,8 @@ const hostErrors = new Map<string, MessageKey>([
   ['invalid_takeover', 'invalidTakeover'], ['stale_takeover', 'staleTakeover'],
   ['takeover_rate_limited', 'takeoverRateLimited'], ['invalid_channel', 'invalidChannel'],
   ['wrong_password', 'wrongPassword'], ['channel_not_found', 'channelNotFound'], ['invalid_message', 'invalidMessage'],
+  ['channel_share_unavailable', 'channelShareUnavailable'],
+  ['share_confirmation_required', 'shareConfirmationRequired'],
   ['invalid_channel_description', 'invalidChannelDescription'],
   ['incompatible_protocol', 'incompatibleProtocol'], ['channel_limit', 'channelLimit'],
   ['channel_banned', 'channelBanned'], ['not_subscribed', 'notSubscribed'], ['hub_required', 'hubRequired'],

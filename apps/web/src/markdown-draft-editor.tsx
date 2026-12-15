@@ -8,6 +8,7 @@ import { allMentionID, type Mention } from './protocol';
 type Selection = [number, number];
 export type MarkdownDraftHandle = {
   focus(): void;
+  getText(): string;
   getSelection(): Selection;
   setSelection(start: number, end: number): void;
 };
@@ -125,6 +126,7 @@ export default function MarkdownDraftEditor(props: Props) {
 
   useImperativeHandle(props.ref, () => ({
     focus: () => view.current?.focus(),
+    getText: () => view.current?.state.doc.toString() ?? latest.current.text,
     getSelection: () => view.current ? selectionOf(view.current) : [0, 0],
     setSelection(start, end) {
       view.current?.dispatch({ selection: { anchor: start, head: end }, scrollIntoView: true });

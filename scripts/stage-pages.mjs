@@ -15,4 +15,5 @@ await copyFile('dist/host/index.html', 'host/index.html');
 await cp('dist/web-assets', 'web-assets', { recursive: true });
 await cp('dist/crypto', 'crypto', { recursive: true });
 await cp('dist/icons', 'icons', { recursive: true });
+await cp('party', 'dist/party', { recursive: true });
 await cp('downloads', 'dist/downloads', { recursive: true });

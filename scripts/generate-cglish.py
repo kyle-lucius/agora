@@ -21,6 +21,8 @@ ENGLISH = re.compile(r"[./]?[A-Za-z][A-Za-z0-9]*(?:[+-][A-Za-z0-9]+)*(?: +[A-Za-
 
 # Shorter Chinese source text for Cglish, where each syllable takes more space.
 SHORT_COPY = {
+    "confirmPrivateShare": "分享 {name} 到 {chat}？收到邀请可免密码加入。",
+    "shareConfirmationRequired": "频道已加密。请重新分享。",
     "connectIntro": "连接局域网 Host。",
     "hostPortHint": "端口可省。默认 {port}。",
     "hostFingerprint": "指纹码",
@@ -41,7 +43,7 @@ SHORT_COPY = {
     "attachmentBusy": "上传繁忙，请重试。",
     "attachmentInterrupted": "传输中断，请重试。",
     "messageTooLong": "消息太长，请缩短。",
-    "downloadIntro": "开 Host，让同学从局域网加入。",
+    "downloadIntro": "开 Host，在局域网聊天。",
     "startHost": "启动与邀请",
     "startInstructions": "默认端口 {port}。启动后显示地址。",
     "windowsLaunch": "双击启动。带参数时用 PowerShell。",
