@@ -1,26 +1,37 @@
+import { Toolbox, type ToolboxHandle } from './toolbox/toolbox';
+import { tabLimit, tabsReducer, toastFor } from './toolbox/model';
+import { PrankOverlay } from './prank';
 import { ActionIcon } from './action-icon';
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './disable-native-context-menu';
-import { agoraVersion, Brand, home } from './brand';
+import { agoraVersion, Brand, BrandMark, home } from './brand';
 import { PersonalAvatar } from './avatar';
 import { ContextMenu, type Menu, type MenuAction, type OpenMenu } from './context-menu';
 import { Connection, warmCrypto } from './connection';
-import { ChannelAvatar, ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog, type DiscoveryTab } from './channels';
+import { MemberPane } from './member-pane';
+import { ChannelAvatar, channelDescription, ChannelDialog, ChannelLabel, ChannelNoticeDialog, channelTitle, type Dialog } from './channels';
 import { addressForHost, channelProtocol, defaultHostPort, hostAddressFromPaste, hostErrorKey, normalizeFingerprint, validateIdentity,
   type AttachmentStart,
-  type Bans, type Channel, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type Pat,
+  type Bans, type Channel, type ChannelNotice, type ChannelRequest, type Discovery, type HostEvent, type Message, type MessageRequest, type Pat, type Prank, type PrankSent,
   type ReactionEvent, type ReactionRequest, type State } from './protocol';
 import { LanguageSelect, useLanguage } from './language';
 import { ThemeSelect, useTheme } from './theme';
 import { errorKey, type MessageKey } from './locales';
 import { Composer, MessageBubble } from './message-view';
-import { cacheMessage, appendUnread, quoteMessage, updateReactions, type ChatEntry, type ReplyTarget, type Unread } from './messages';
+import { continuesGroup, cacheMessage, appendUnread, quoteMessage, updateReactions, type ChatEntry, type ReplyTarget, type Unread } from './messages';
 import { useParty } from './party';
 import './style.css';
 
+const sections = [
+  { id: 'channels', icon: 'hash', add: 'discoverChannels' },
+  { id: 'privateChat', icon: 'chat', add: 'discoverUsers' },
+  { id: 'party', icon: 'game', add: 'party' },
+  { id: 'toolbox', icon: 'toolbox', add: 'toolNew' },
+] as const;
+type Section = typeof sections[number]['id'];
 type Phase = 'address' | 'connecting' | 'identity' | 'authenticating' | 'takeover' | 'chat';
-type Response = State | Discovery | Bans | Message | Pat | ReactionEvent;
+type Response = PrankSent | State | Discovery | Bans | Message | Pat | ReactionEvent;
 const emptyMessages: ChatEntry[] = [];
 const exampleHostAddress = `192.168.1.20:${defaultHostPort}`;
 
@@ -45,17 +56,22 @@ function goToChat(active: boolean) {
 }
 
 function App() {
+  const toolbox = useRef<ToolboxHandle>(null);
+  const [tabs, dispatchTab] = useReducer(tabsReducer, { items: [] });
+  const [suspended, setSuspended] = useState<State>();
+  const recentIds = useRef(new Set<string>());
   const [unread, setUnread] = useState(new Map<string, Unread>());
   const unreadTotal = [...unread.values()].reduce((total, channel) => total + channel.count, 0);
   const hasUnread = unreadTotal > 0;
   useEffect(() => {
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (icon) icon.href = home + (hasUnread ? 'icons/agora-unread.svg' : 'icons/agora.svg');
+    if (!icon) return;
+    icon.href = home + (hasUnread ? 'icons/agora-unread.svg' : 'icons/agora.svg');
   }, [hasUnread]);
-  const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal);
+  const { locale, setLocale, t } = useLanguage('joinChat', unreadTotal, !!suspended);
   const { theme, changeTheme } = useTheme();
   const connection = useRef<Connection | null>(null);
-  const party = useParty(t, locale, setLocale, input => connection.current?.send(input));
+  const party = useParty(t, locale, setLocale, theme, input => connection.current?.send(input));
   const guest = useRef(false);
   const receiver = useRef(party.receive);
   receiver.current = party.receive;
@@ -63,7 +79,9 @@ function App() {
   const pending = useRef<{ id: number; complete?: (event: Response) => void; failed?: () => void } | null>(null);
   const requestId = useRef(0);
   const [phase, setPhase] = useState<Phase>('address');
-  const [online, setOnline] = useState<State | null>(null);
+  const [live, setOnline] = useState<State | null>(null);
+  // Host can change the selected channel when poked. Keep the suspended composer mounted.
+  const online = suspended ?? live;
   const [address, setAddress] = useState('');
   const [fingerprint, setFingerprint] = useState('');
   const [name, setName] = useState('');
@@ -88,12 +106,22 @@ function App() {
   const [includeOffline, setIncludeOffline] = useState(false);
   const [notices, setNotices] = useState<ChannelNotice[]>([]);
   const [busy, setBusy] = useState(false);
+  const [toolList, setToolList] = useState<HTMLDivElement | null>(null);
+  const [section, setSection] = useState<Section>('channels');
+  const active = online?.channels.find(channel => channel.id === online.channel);
+  const chatSection = active?.direct_peer ? 'privateChat' : 'channels';
+  useEffect(() => {
+    setSection(suspended ? 'toolbox' : party.active ? 'party' : chatSection);
+  }, [suspended, party.active, active?.id, chatSection]);
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const [resizing, setResizing] = useState(false);
   const sidebar = useRef<HTMLElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const stream = useRef<HTMLDivElement>(null);
   const followMessages = useRef(true);
+  const [prank, setPrank] = useState<{ event: Prank; foreground: boolean }>();
+  const mutedPranks = useRef(new Set<string>());
+  const dismissPrank = useCallback(() => setPrank(undefined), []);
   const pokeFlash = useRef<HTMLDivElement>(null);
   const pokeAnimation = useRef<Animation | null>(null);
 
@@ -115,6 +143,9 @@ function App() {
     current.current = null;
     pending.current = null;
     setOnline(null);
+    setSuspended(undefined);
+    dispatchTab({ type: 'reset' });
+    recentIds.current.clear();
     setMessagesByChannel(new Map());
     setHiddenDirects(new Set());
     setReply(null);
@@ -124,6 +155,8 @@ function App() {
     setIncludeOffline(false);
     setNotices([]);
     setBusy(false);
+    mutedPranks.current.clear();
+    dismissPrank();
     pokeAnimation.current?.cancel();
     pokeAnimation.current = null;
     drag.current = null;
@@ -146,7 +179,7 @@ function App() {
     document.addEventListener('visibilitychange', readCurrentChannel);
     function readCurrentChannel() {
       const channel = current.current?.channel;
-      if (channel && !party.playing.current && isForeground()) setUnread(old => clearUnread(old, channel));
+      if (channel && !party.playing.current && !toolbox.current?.visible && isForeground()) setUnread(old => clearUnread(old, channel));
     }
     function clearSession() {
       setPasscode('');
@@ -167,6 +200,20 @@ function App() {
     if (stream.current && followMessages.current) stream.current.scrollTop = stream.current.scrollHeight;
   }, [messages, online?.channel]);
 
+  // The editor and side panes can resize the scroll area without a new message.
+  useEffect(() => {
+    const node = stream.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => {
+      if (!node.clientHeight) return;
+      // A shrinking editor can expose the whole history without firing a scroll event.
+      if (node.scrollHeight <= node.clientHeight) followMessages.current = true;
+      if (followMessages.current) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [phase]);
+
   function restoreDirectEntry(channel: string) {
     setHiddenDirects(old => {
       if (!old.has(channel)) return old;
@@ -177,15 +224,38 @@ function App() {
   }
 
   function onEvent(event: HostEvent) {
+    if (event.type === 'prank') {
+      if (current.current && !mutedPranks.current.has(event.sender.id)) {
+        if (toolbox.current?.visible) {
+          const item = toastFor(event, current.current);
+          if (item) toolbox.current.notify(item);
+          return;
+        }
+        closeMenu();
+        setPrank({ event, foreground: isForeground() });
+      }
+      return;
+    }
     if (event.type === 'message' || event.type === 'pat') {
       const session = current.current;
       if (session?.channels.some(channel => channel.id === event.channel)) {
+        if (event.type === 'message' && event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
+        if (event.sender.id !== session.self) {
+          const key = JSON.stringify([event.channel, event.id]);
+          const recent = recentIds.current;
+          if (recent.has(key)) return;
+          recent.add(key);
+          if (recent.size > 1024) recent.delete(recent.values().next().value!);
+        }
+        if (toolbox.current?.visible) {
+          const item = toastFor(event, session);
+          if (item) toolbox.current.notify(item);
+        }
         if (event.type === 'message' && event.sender.id !== session.self) restoreDirectEntry(event.channel);
         setMessagesByChannel(old => cacheMessage(old, event));
-        const foreground = !party.playing.current && isForeground();
+        const foreground = !party.playing.current && !toolbox.current?.visible && isForeground();
         setUnread(old => appendUnread(old, event, session, foreground));
-        if (event.type === 'pat' && event.target.id === session.self) flashPoke();
-        if (event.type === 'message' && event.offline_delivery) connection.current?.send({ type: 'direct_received', message_id: event.id });
+        if (!toolbox.current?.visible && event.type === 'pat' && event.target.id === session.self) flashPoke();
       }
     }
     if (event.type === 'reaction') {
@@ -217,7 +287,7 @@ function App() {
         goToChat(true);
         if (guest.current) {
           if (play === 'library') party.open('library');
-          else party.quickPlay();
+          else party.quickPlay(play === 'draw' ? 'draw' : 'tanks');
         }
       }
       const ids = new Set(event.channels.map(channel => channel.id));
@@ -230,13 +300,13 @@ function App() {
         const remaining = [...old].filter(([id]) => ids.has(id));
         return remaining.length === old.size ? old : new Map(remaining);
       });
-      const foreground = !party.playing.current && isForeground();
+      const foreground = !party.playing.current && !toolbox.current?.visible && isForeground();
       setUnread(old => {
         const remaining = [...old].filter(([id]) => ids.has(id));
         const joined = remaining.length === old.size ? old : new Map(remaining);
         return foreground ? clearUnread(joined, event.channel) : joined;
       });
-      if (previous?.channel !== event.channel) {
+      if (!toolbox.current?.visible && previous?.channel !== event.channel) {
         closeMenu();
         followMessages.current = true;
         setReply(null);
@@ -351,12 +421,61 @@ function App() {
     const id = requestId.current = (requestId.current % 0xffffffff) + 1;
     if (!send({ ...input, request_id: id })) return false;
     pending.current = { id, complete: event => {
-      if (event.type === 'state' && ['open_direct','create','subscribe','join_shared_channel','select'].includes(input.type)) party.focus(false);
-      if (input.type === 'open_direct' && event.type === 'state') restoreDirectEntry(event.channel);
+      const opensChat = ['open_direct', 'create', 'subscribe', 'join_shared_channel'].includes(input.type);
+      if (event.type === 'state' && (opensChat || (input.type === 'select' && !toolbox.current?.visible))) {
+        party.focus(false);
+        if (toolbox.current?.visible) {
+          if (event.channel !== suspended?.channel) {
+            setReply(null);
+            followMessages.current = true;
+          }
+          setSuspended(undefined);
+          if (isForeground()) setUnread(old => clearUnread(old, event.channel));
+        }
+      }
+      if (input.type === 'open_direct' && event.type === 'state') {
+        setSection('privateChat');
+        restoreDirectEntry(event.channel);
+      }
       complete?.(event);
     } };
     setBusy(true);
     return true;
+  }
+
+  function resumeAgora(target?: string, onResume?: () => void) {
+    const session = current.current;
+    if (!session || !suspended) return;
+    const requested = target ?? suspended.channel;
+    const available = session.channels.some(channel => channel.id === requested);
+    if (target && !available) {
+      toolbox.current?.unavailable();
+      return;
+    }
+    const destination = available ? requested : session.channel;
+    const resume = () => {
+      const latest = current.current;
+      if (!latest) return;
+      if (target) {
+        setSection(latest.channels.find(entry => entry.id === target)?.direct_peer ? 'privateChat' : 'channels');
+        party.focus(false);
+        restoreDirectEntry(latest.channel);
+      }
+      if (latest.channel !== suspended.channel) {
+        setReply(null);
+        followMessages.current = true;
+      }
+      setSuspended(undefined);
+      onResume?.();
+      if (!party.playing.current && isForeground()) setUnread(old => clearUnread(old, latest.channel));
+    };
+    if (session.channel === destination) return resume();
+    const failed = () => {
+      if (target) toolbox.current?.unavailable();
+      else resume();
+    };
+    if (!request({ type: 'select', channel: destination }, resume)) failed();
+    else if (pending.current) pending.current.failed = failed;
   }
 
   function removeDirectEntry(channel: string) {
@@ -390,13 +509,20 @@ function App() {
     setDialog(next);
   }
 
-  function discover(includePrivate: boolean, tab: DiscoveryTab = 'channels', offline = includeOffline) {
-    if (request({ type: 'discover', include_private: includePrivate, include_offline: offline }, event => {
-      if (event.type === 'discovery') setDialog(open => open?.kind === 'discover'
-        ? { ...open, channels: event.channels ?? [], users: event.users ?? [] } : open);
+  function discoverChannels(includePrivate: boolean) {
+    if (request({ type: 'discover', include_private: includePrivate, include_offline: false }, event => {
+      if (event.type === 'discovery') setDialog(open => open?.kind === 'discoverChannels'
+        ? { ...open, channels: event.channels ?? [] } : open);
+    })) showDialog({ kind: 'discoverChannels', includePrivate, channels: [] });
+  }
+
+  function discoverUsers(offline = includeOffline) {
+    if (request({ type: 'discover', include_private: false, include_offline: offline }, event => {
+      if (event.type === 'discovery') setDialog(open => open?.kind === 'discoverUsers'
+        ? { ...open, users: event.users ?? [] } : open);
     })) {
       setIncludeOffline(offline);
-      setDialog({ kind: 'discover', includePrivate, tab, channels: [], users: [] });
+      showDialog({ kind: 'discoverUsers', users: [] });
     }
   }
 
@@ -408,7 +534,7 @@ function App() {
     })) setDialog({ kind: 'bans', channelId, bans: [] });
   }
 
-  if (phase !== 'chat' || !online) {
+  if (phase !== 'chat' || !online || !live) {
     return <div className="entry">
       <header className="site-bar"><Brand /><div className="header-actions">
         <a href={home + 'host/'}>{t('downloadHost')}</a>
@@ -461,7 +587,6 @@ function App() {
     </div>;
   }
 
-  const active = online.channels.find(channel => channel.id === online.channel);
   const self = online.members.find(member => member.id === online.self);
   const ownsActive = active?.owner === online.self;
   const { self: identityID, channel: currentChatID } = online;
@@ -484,10 +609,13 @@ function App() {
     return actions;
   }
 
-  function userActions(id: string) {
+  function userActions(id: string): MenuAction[] {
+    const target = online?.members.find(member => member.id === id);
     return [
-      { label: t('privateChat'), disabled: busy, run: () => request({ type: 'open_direct', target: id }, () => showDialog(null)) },
-      { label: t('pat'), disabled: busy || Boolean(active?.direct_peer || self?.muted) || !online?.members.some(member => member.id === id),
+      { label: t('privateChat'), icon: 'chat', disabled: busy, run: () => request({ type: 'open_direct', target: id }, () => showDialog(null)) },
+      { label: t('prank'), icon: 'prank', disabled: busy || !!self?.muted || !target || id === identityID,
+        run: () => { if (target) showDialog({ kind: 'prank', channelId: currentChatID, target }); } },
+      { label: t('pat'), icon: 'pat', disabled: busy || Boolean(active?.direct_peer || self?.muted) || !online?.members.some(member => member.id === id),
         run: () => { if (active) request({ type: 'pat', channel: active.id, target: id }, () => showDialog(null)); } },
     ];
   }
@@ -500,49 +628,105 @@ function App() {
     target.focus({ preventScroll: true });
   }
 
-  return <div className={resizing ? 'workspace is-resizing' : 'workspace'}
-    style={sidebarWidth === undefined ? undefined : { '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
+  const channels = online.channels.filter(channel => !channel.direct_peer);
+  const directs = online.channels.filter(channel => channel.direct_peer && !hiddenDirects.has(channel.id));
+  const addLabel = t(sections.find(item => item.id === section)!.add);
+  function addToSection() {
+    if (section === 'channels') discoverChannels(false);
+    else if (section === 'privateChat') discoverUsers();
+    else if (section === 'party') {
+      if (suspended) resumeAgora(undefined, () => party.open('library'));
+      else party.open('library');
+    } else toolbox.current?.openPicker();
+  }
+
+  function sectionUnread(id: Section) {
+    if (id === section || id === 'party' || id === 'toolbox') return null;
+    const chats = id === 'channels' ? channels : directs;
+    const count = chats.reduce((sum, chat) => sum + (unread.get(chat.id)?.count ?? 0), 0);
+    if (!count) return null;
+    const mentioned = chats.some(chat => unread.get(chat.id)?.mentioned);
+    return <span className="unread-count" aria-label={t(mentioned ? 'unreadMention' : 'unreadMessages', { count })}>
+      {mentioned && '@'}{count}
+    </span>;
+  }
+
+  const renderChannel = (channel: Channel) => (
+    <button key={channel.id} title={channelDescription(channel, t)}
+      className={`channel ${!suspended && !party.active && channel.id === online.channel ? 'selected' : ''}`}
+      aria-current={!suspended && !party.active && channel.id === online.channel ? 'true' : undefined} disabled={busy}
+      onContextMenu={event => {
+        const actions = channelActions(channel);
+        if (actions.length) openMenu(event, actions);
+      }}
+      onClick={() => {
+        if (suspended) return resumeAgora(channel.id);
+        party.focus(false);
+        setUnread(old => clearUnread(old, channel.id));
+        if (channel.id !== online.channel) request({ type: 'select', channel: channel.id });
+      }}>
+      <ChannelLabel channel={channel} t={t} />
+      {unread.has(channel.id) && <span className="unread-count" aria-label={t(
+        unread.get(channel.id)?.mentioned ? 'unreadMention' : 'unreadMessages',
+        { count: unread.get(channel.id)?.count ?? 0 },
+      )}>
+        {unread.get(channel.id)?.mentioned && '@ '}{unread.get(channel.id)?.count}
+      </span>}
+      {!channel.direct_peer && <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>}
+    </button>
+  );
+
+  return <>
+    <div className={resizing ? 'workspace is-resizing' : 'workspace'}
+    style={{ '--sidebar-width': sidebarWidth === undefined ? undefined : `${sidebarWidth}px` } as CSSProperties}>
+    <nav className="workspace-rail" aria-label="Agora">
+      <BrandMark />
+      {sections.map(item => <button className="rail-section" key={item.id} title={t(item.id)} aria-label={t(item.id)}
+        aria-current={section === item.id || undefined} onClick={() => setSection(item.id)}>
+        <ActionIcon icon={item.icon} />
+        {sectionUnread(item.id)}
+      </button>)}
+      <button type="button" className="disconnect" aria-label={t('disconnect')} title={t('disconnect')}
+        disabled={busy} onClick={() => showDialog({ kind: 'disconnect' })}>
+        <ActionIcon icon="close" />
+      </button>
+    </nav>
     <aside className="sidebar" ref={sidebar}>
       <header><Brand linked={false} /><div className="header-actions">
-        <button className="square-action header-picker-trigger" aria-label={t('addChat')} title={t('addChat')} disabled={busy} onClick={() => showDialog({ kind: 'add' })}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+        <button className="square-action header-picker-trigger" aria-label={addLabel} title={addLabel}
+          disabled={busy || (section === 'toolbox' && tabs.items.length >= tabLimit)} onClick={addToSection}>
+          <ActionIcon icon="subscribe" />
         </button>
       </div></header>
-      <nav aria-label={t('chats')}>
-        <p className="list-title">{t('chats')}</p>
-        {party.room && <button className={`channel ${party.active ? 'selected' : ''}`} onClick={() => party.focus(true)}
-          aria-current={party.active ? 'true' : undefined}>
+      <nav key={section} aria-label={t(section)}>
+        <h2 className="list-title">{t(section)}</h2>
+        {section === 'channels' && channels.map(renderChannel)}
+        {section === 'privateChat' && directs.map(renderChannel)}
+        {section === 'toolbox' && <div ref={setToolList} />}
+        {section === 'party' && party.room && <button className={`channel ${!suspended && party.active ? 'selected' : ''}`} onClick={() => {
+          if (busy) return;
+          if (suspended) resumeAgora(undefined, () => party.focus(true));
+          else party.focus(true);
+        }}
+          aria-current={!suspended && party.active ? 'true' : undefined} aria-haspopup="menu"
+          onContextMenu={event => openMenu(event, [{
+            label: t('partyShare'), disabled: busy, run: () => party.open('partyInvite'),
+          }])}>
           <span className="avatar"><ActionIcon icon="game" className="hub-icon" /></span>
           <span className="channel-label"><strong>{party.title(party.room.game)}</strong>
             <small className="channel-description">{t('party')}</small></span>
           <span className="count">{party.room.players.length}/{party.room.game.limit}</span>
         </button>}
-        {online.channels.filter(channel => !hiddenDirects.has(channel.id)).map(channel => <button key={channel.id} className={`channel ${!party.active && channel.id === online.channel ? 'selected' : ''}`}
-          aria-current={!party.active && channel.id === online.channel ? 'true' : undefined} disabled={busy}
-          onContextMenu={event => {
-            const actions = channelActions(channel);
-            if (actions.length) openMenu(event, actions);
-          }}
-          onClick={() => { party.focus(false); setUnread(old => clearUnread(old, channel.id)); if (channel.id !== online.channel) request({ type: 'select', channel: channel.id }); }}>
-          <ChannelLabel channel={channel} t={t} />
-          {unread.has(channel.id) && <span className="unread-count" aria-label={t(
-            unread.get(channel.id)?.mentioned ? 'unreadMention' : 'unreadMessages',
-            { count: unread.get(channel.id)?.count ?? 0 },
-          )}>
-            {unread.get(channel.id)?.mentioned && '@ '}{unread.get(channel.id)?.count}
-          </span>}
-          {!channel.direct_peer && <span className="count" aria-label={t('online', { count: channel.count })}>{channel.count}</span>}
-        </button>)}
+        {((section === 'privateChat' && !directs.length) || (section === 'party' && !party.room)) &&
+          <p className="sidebar-empty muted">{t(section === 'privateChat' ? 'emptyDirects' : 'emptyParty')}</p>}
       </nav>
-      <div className="account"><PersonalAvatar member={self} /><span className="channel-label"><strong><span className="copyable">{self?.name}</span></strong><small><span className="copyable">{self?.word}</span></small></span>
-        <button type="button" className="square-action disconnect" aria-label={t('disconnect')} title={t('disconnect')}
-          disabled={busy} onClick={() => showDialog({ kind: 'disconnect' })}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button></div>
+      <div className="account">
+        <PersonalAvatar member={self} />
+        <span className="channel-label">
+          <strong><span className="copyable">{self?.name}</span></strong>
+          <small><span className="copyable">{self?.word}</span></small>
+        </span>
+      </div>
     </aside>
     <div className="workspace-divider" aria-hidden="true"
       onPointerDown={event => {
@@ -564,7 +748,7 @@ function App() {
         drag.current = null;
         setResizing(false);
       }} />
-    <main className="conversation" style={party.active ? {display:"none"} : undefined}>
+    <main className="conversation" style={party.active || suspended ? { display: 'none' } : undefined}>
       <header className="chat-header">
         {active && <ChannelAvatar channel={active} />}
         <div className="channel-label"><strong onContextMenu={active?.direct_peer
@@ -573,10 +757,7 @@ function App() {
             role="img" aria-label={t(active.count > 1 ? 'userOnline' : 'userOffline')}
             title={t(active.count > 1 ? 'userOnline' : 'userOffline')} />}
         </strong>
-          {active?.direct_peer ? <small className="copyable">{active.direct_peer.word}</small> :
-            <button className="member-link" disabled={busy} onClick={() => showDialog({ kind: 'members', channelId: online.channel })}>
-            {t('online', { count: online.members.length })}
-          </button>}
+          {active && <small className="copyable">{channelDescription(active, t)}</small>}
         </div>
         <div className="header-actions chat-actions">
           {ownsActive && <button type="button" className="square-action header-picker-trigger" disabled={busy}
@@ -596,50 +777,70 @@ function App() {
           <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
         </div>
       </header>
-      <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite"
-        onScroll={event => {
-          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
-          followMessages.current = scrollHeight - scrollTop - clientHeight <= 24;
-        }}>
-        <div className="chat-notice history-notice">{t('history')}</div>
-        {messages.map(message => {
-          if (message.type === 'pat') return <div key={message.id}
-            className={`chat-notice pat-notice${message.target.id === online.self ? ' addressed' : ''}`}>
-            {message.sender.id === online.self
-              ? t('patSent', { name: message.target.name })
-              : t('patReceived', { name: message.sender.name })}
-          </div>;
-          const { id, reply_to: originalId } = message;
-          const shared = message.shared_channel;
-          const joined = shared && online.channels.some(channel => channel.id === shared.id);
-          const invitation = /^Agora Party · .+ #([a-f0-9]{20})$/.exec(message.text ?? '');
-          return <MessageBubble key={id} busy={busy}
-            message={message} self={online.self} locale={locale} t={t}
-            openMenu={openMenu} userActions={userActions}
-            reactionsDisabled={Boolean(self?.muted || (active?.direct_peer && active.count < 2))}
-            onReply={() => setReply({ id, quote: quoteMessage(message) })}
-            onReact={(emoji, active) => request({ type: 'react', channel: online.channel, message_id: id, emoji, active })}
-            sharedChannelJoined={Boolean(joined)} onOpenSharedChannel={shared && (() => {
-              if (joined) request({ type: 'select', channel: shared.id });
-              else request({ type: 'join_shared_channel', channel: message.channel, message_id: id });
+      <div className="chat-body">
+        <div className="chat-column">
+          <div className="chat-stream" ref={stream} aria-label={t('liveMessages')} role="log" aria-live="polite"
+            onScroll={event => {
+              const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+              followMessages.current = scrollHeight - scrollTop - clientHeight <= 24;
+            }}>
+            {active && <div className="channel-intro">
+              <ChannelAvatar channel={active} />
+              <h1>{channelTitle(active, t)}</h1>
+              <p>{t('history')}</p>
+            </div>}
+            {messages.map((message, index) => {
+              if (message.type === 'pat') return <div key={message.id}
+                className={`chat-notice pat-notice${message.target.id === online.self ? ' addressed' : ''}`}>
+                {message.sender.id === online.self
+                  ? t('patSent', { name: message.target.name })
+                  : t('patReceived', { name: message.sender.name })}
+              </div>;
+              const { id, reply_to: originalId } = message;
+              const shared = message.shared_channel;
+              const joined = shared && online.channels.some(channel => channel.id === shared.id);
+              const invitation = /^Agora Party · .+ #([a-f0-9]{20})$/.exec(message.text ?? '');
+              return <MessageBubble key={id} busy={busy} grouped={continuesGroup(messages[index - 1], message)}
+                message={message} self={online.self} locale={locale} t={t}
+                openMenu={openMenu} userActions={userActions}
+                reactionsDisabled={Boolean(self?.muted || (active?.direct_peer && active.count < 2))}
+                onReply={() => setReply({ id, quote: quoteMessage(message) })}
+                onReact={(emoji, active) => request({ type: 'react', channel: online.channel, message_id: id, emoji, active })}
+                sharedChannelJoined={Boolean(joined)} onOpenSharedChannel={shared && (() => {
+                  if (joined) request({ type: 'select', channel: shared.id });
+                  else request({ type: 'join_shared_channel', channel: message.channel, message_id: id });
+                })}
+                onJump={originalId && visibleMessageIds.has(originalId) ? () => jumpToMessage(originalId) : undefined}>
+                {invitation && <button className="quiet party-card" disabled={busy} onClick={() => party.open('library', invitation[1])}>
+                  <ActionIcon icon="game" />{t('joinRoom')}
+                </button>}
+              </MessageBubble>;
             })}
-            onJump={originalId && visibleMessageIds.has(originalId) ? () => jumpToMessage(originalId) : undefined}>
-            {invitation && <button className="quiet party-card" disabled={busy} onClick={() => party.open('library', invitation[1])}>
-              <ActionIcon icon="game" />{t('joinRoom')}
-            </button>}
-          </MessageBubble>;
-        })}
+          </div>
+          {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
+          {self?.muted && <p className="chat-error muted composer-muted" role="status">{t('channelMuted')}</p>}
+          <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
+            canMentionAll={ownsActive || self?.admin === true}
+            requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
+            locale={locale} send={request} upload={upload} />
+        </div>
+        <MemberPane online={online} active={active} t={t} busy={busy} request={request}
+          show={showDialog} openMenu={openMenu} userActions={userActions} />
       </div>
-      {error && !dialog && !(error === 'channelMuted' && self?.muted) && <div className="chat-error error" role="alert">{t(error)}</div>}
-      {self?.muted && <p className="chat-error muted composer-muted" role="status">{t('channelMuted')}</p>}
-      <Composer key={online.channel} channel={online.channel} members={online.members} muted={self?.muted === true}
-        canMentionAll={ownsActive || self?.admin === true}
-        requestID={(requestId.current % 0xffffffff) + 1} reply={reply} cancelReply={() => setReply(null)} busy={busy} t={t}
-        locale={locale} send={request} upload={upload} />
     </main>
-    {party.view(online, error, busy, <ThemeSelect locale={locale} theme={theme} change={changeTheme} />, (channel, text, done) => request({type:'message', channel, text}, done))}
-    {dialog && <ChannelDialog party={panel => {showDialog(null); party.open(panel, '', () => showDialog({ kind: 'add' }))}} key={dialog.kind} dialog={dialog} online={online} active={active}
-      t={t} busy={busy} error={error} show={showDialog} discover={discover} listBans={listBans} includeOffline={includeOffline}
+    <Toolbox ref={toolbox} t={t} tabs={tabs} dispatch={dispatchTab} visible={!!suspended} session={live}
+      list={toolList} busy={busy} enter={() => {
+        if (busy) return;
+        party.focus(false);
+        setSection('toolbox');
+        setSuspended(online);
+      }} leave={resumeAgora} headerActions={<>
+        <LanguageSelect locale={locale} change={setLocale} />
+        <ThemeSelect locale={locale} theme={theme} change={changeTheme} />
+      </>} />
+    {party.view(online, error, busy, <ThemeSelect locale={locale} theme={theme} change={changeTheme} />, (channel, text, done) => request({type:'message', channel, text}, done), !!suspended)}
+    {dialog && <ChannelDialog key={dialog.kind} dialog={dialog} online={online} active={active}
+      t={t} busy={busy} error={error} show={showDialog} discoverChannels={discoverChannels} discoverUsers={discoverUsers} listBans={listBans} includeOffline={includeOffline}
       openMenu={openMenu} userActions={userActions} menu={menu} closeMenu={closeMenu}
       disconnect={() => disconnect()}
       submit={(input, complete = () => setDialog(null)) => request(input, event => {
@@ -647,9 +848,12 @@ function App() {
         else complete();
       })} />}
     {!dialog && menu && <ContextMenu menu={menu} close={closeMenu} />}
-    {!busy && notices.length > 0 && <ChannelNoticeDialog notices={notices} t={t} close={() => setNotices([])} />}
+    {!suspended && !busy && notices.length > 0 && <ChannelNoticeDialog notices={notices} t={t} close={() => setNotices([])} />}
+    {prank && <PrankOverlay prank={prank.event} foreground={prank.foreground} t={t} close={dismissPrank}
+      mute={() => { mutedPranks.current.add(prank.event.sender.id); dismissPrank(); }} />}
     <div ref={pokeFlash} className="poke-flash" aria-hidden="true" />
-  </div>;
+    </div>
+  </>;
 }
 
 function FingerprintInput({ value, change, invalid, reject }: {

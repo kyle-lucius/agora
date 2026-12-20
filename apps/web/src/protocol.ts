@@ -31,6 +31,9 @@ export type Reaction = {
 };
 export type ReactionEvent = { type: 'reaction'; channel: string; id: string; reaction: Reaction; request_id?: number };
 export type ReactionRequest = { type: 'react'; channel: string; message_id: string; emoji: ReactionEmoji; active: boolean };
+export type Sticker = { glyph: number; x: number; y: number; size: number; angle: number };
+export type Prank = { type: 'prank'; sender: Member; text: string; stickers: Sticker[]; request_id?: never };
+export type PrankSent = { type: 'prank_sent'; request_id: number };
 export type Pat = { type: 'pat'; channel: string; id: string; sender: Member; target: Member; request_id?: number };
 export type DiscoveryUser = Member & { offline?: boolean };
 export type Discovery = { type: 'discovery'; channels?: Channel[]; users?: DiscoveryUser[]; request_id: number };
@@ -40,11 +43,12 @@ export type ChannelNotice = {
   code: 'kicked' | 'banned' | 'unbanned' | 'password_reset' | 'channel_closed' | 'ownership_transferred' | 'muted' | 'unmuted'
     | 'admin_granted' | 'admin_revoked';
 };
-export type HostEvent = State | Message | Pat | ReactionEvent | Discovery | Bans | {
+export type HostEvent = Prank | PrankSent | State | Message | Pat | ReactionEvent | Discovery | Bans | {
   type: 'error'; code: string; protocol?: number; challenge?: string; request_id?: number;
 };
 
 export type ChannelRequest =
+  | { type: 'prank'; channel: string; target: string; text: string; stickers: Sticker[] }
   | { type: 'discover'; include_private: boolean; include_offline: boolean }
   | { type: 'open_direct'; target: string }
   | { type: 'create'; name: string; description: string; password: string }
@@ -61,7 +65,7 @@ export type ChannelRequest =
 
 export const utf8 = new TextEncoder();
 export const defaultHostPort = 6766;
-export const channelProtocol = 14;
+export const channelProtocol = 15;
 export const skirmishID = 'skirmish';
 export const channelTitleLimit = 64;
 export const attachmentLimit = 5 * 1024 * 1024;
@@ -149,6 +153,7 @@ const hostErrors = new Map<string, MessageKey>([
   ['invalid_reaction', 'invalidReaction'], ['reaction_unavailable', 'reactionUnavailable'], ['reaction_limit', 'reactionLimit'],
   ['invalid_attachment', 'invalidAttachment'], ['attachment_too_large', 'attachmentTooLarge'],
   ['attachment_busy', 'attachmentBusy'], ['attachment_interrupted', 'attachmentInterrupted'],
+  ['prank_rate_limited', 'prankRateLimited'], ['invalid_prank', 'invalidPrank'],
   ['pat_rate_limited', 'patRateLimited'],
 ]);
 

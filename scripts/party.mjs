@@ -13,6 +13,7 @@ const executable = process.env.AGORA_HOST_BINARY || fileURLToPath(
   new URL(`../downloads/agora-host-${version}-${platform}`, import.meta.url),
 );
 const host = spawn(executable, ['--listen', ip + ':6766', '--origin', origin], {
+  env: { ...process.env, AGORA_PARTY_LOCAL_WORDS: '1' },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 let web;
@@ -48,6 +49,7 @@ try {
           const files = {
             'crypto/wasm_exec.js': 'text/javascript',
             'crypto/agora.wasm': 'application/wasm',
+            ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`party/words/${i}.json`, 'application/json'])),
             'party/counter.html': 'text/html; charset=utf-8',
             'party/agora-party.d.ts': 'text/plain; charset=utf-8',
             'party/README.md': 'text/plain; charset=utf-8',
@@ -63,7 +65,7 @@ try {
     });
     if (stopping) { await stop(); break; }
     await web.listen();
-    console.log(`Play: ${origin}/agora/?play\nLibrary: ${origin}/agora/?play=library`);
+    console.log(`Play: ${origin}/agora/?play\nSketch & Guess: ${origin}/agora/?play=draw\nLibrary: ${origin}/agora/?play=library`);
   }
 } catch (error) {
   await stop();

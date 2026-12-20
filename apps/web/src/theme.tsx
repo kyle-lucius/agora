@@ -3,8 +3,8 @@ import { translate, type Locale } from './locales';
 
 const modes = ['light', 'dark'] as const;
 const accents = ['blue', 'teal', 'violet', 'rose', 'amber'] as const;
-type Theme = { mode: (typeof modes)[number]; accent: (typeof accents)[number] };
-const defaults: Theme = { mode: 'light', accent: 'blue' };
+export type Theme = { mode: (typeof modes)[number]; accent: (typeof accents)[number] };
+const defaults: Theme = { mode: 'dark', accent: 'blue' };
 const storageKey = 'agora-theme';
 
 function readTheme(): Theme {

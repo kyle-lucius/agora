@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions, withAllMentions } from '../apps/web/src/messages.ts';
+import { continuesGroup, appendMessage, appendUnread, quoteMessage, updateMentions, wireMentions, withAllMentions } from '../apps/web/src/messages.ts';
 import { findMessageLinks } from '../apps/web/src/message-links.ts';
 import { formatMarkdown } from '../apps/web/src/markdown-editing.ts';
 import { isHostOutdated } from '../apps/web/src/protocol.ts';
@@ -16,6 +16,18 @@ test('the minimum Host version compares major and minor numbers independently', 
   assert.equal(isHostOutdated('1.99', '2.0'), true);
   assert.equal(isHostOutdated('2.0', '1.99'), false);
   assert.throws(() => isHostOutdated(undefined, '1.2'), { message: 'protocolError' });
+});
+
+test('a message group ends when sender, role, title or context changes', () => {
+  const first = message('1', 'One', { time: '2026-01-01T11:00:00Z' });
+  const second = message('2', 'Two', { time: '2026-01-01T11:01:00Z' });
+  assert.equal(continuesGroup(first, second), true);
+  for (const change of [{ sender: { id: 'different' } }, { sender_role: 'owner' }, { sender_title: { text: 'new' } },
+    { reply_to: '1' }, { time: '2026-01-01T11:05:00Z' }, { queued: true }, { mentions: [{ id: '@all' }] }]) {
+    assert.equal(continuesGroup(first, { ...second, ...change }), false);
+  }
+  assert.equal(continuesGroup(undefined, second), false);
+  assert.equal(continuesGroup({ type: 'pat' }, second), false);
 });
 
 test('reply excerpts collapse whitespace and truncate by visible characters', () => {

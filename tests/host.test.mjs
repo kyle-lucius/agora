@@ -280,6 +280,17 @@ test('browser WASM interoperates with Agora Host channel protocol', { timeout: 6
   assert.equal((await third.read()).members.length, 3);
   lin.send({ type: 'select', channel: 'lobby' });
   assert.equal((await lin.read()).channel, 'lobby');
+  const stickers = [{ glyph: 9, x: 50, y: 50, angle: 0, size: 55 }, { glyph: 19, x: 65, y: 28, angle: 15, size: 30 }];
+  const prank = { type: 'prank', request_id: 75, channel: group.channel, target: linState.self, stickers, text: 'Surprise!' };
+  nova.send(prank);
+  assert.deepEqual(await nova.read(), { type: 'prank_sent', request_id: 75 });
+  const overlay = await lin.read();
+  assert.equal(overlay.type, 'prank');
+  assert.equal(overlay.sender.id, first.self);
+  assert.deepEqual(overlay.stickers, stickers);
+  assert.equal(overlay.text, prank.text);
+  nova.send(prank);
+  assert.equal((await nova.read()).code, 'prank_rate_limited');
   const pat = { type: 'pat', channel: group.channel, target: linState.self, request_id: 22 };
   nova.send(pat);
   const sentPat = await nova.read();

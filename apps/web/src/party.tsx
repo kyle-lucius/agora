@@ -2,6 +2,7 @@ import { home } from './brand';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import sdk from './party-client.js?raw';
 import { LanguageSelect } from './language';
+import type { Theme } from './theme';
 import cglishFont from './fonts/Cglish.woff2?url';
 import type { Locale, MessageKey } from './locales';
 import { attachmentChunkLimit, attachmentLimit, type State } from './protocol';
@@ -18,20 +19,21 @@ type Game = {
   hash: string;
   limit: number;
 };
+type Player = { id: string; name: string };
 type Catalog = {
   games: Game[];
-  rooms: { id: string; game: string; name: string; count: number; limit: number }[];
+  rooms: { id: string; game: string; name: string; count: number; limit: number; views?: Player[] }[];
   mine: string[];
 };
-type Room = { id: string; players: { id: string; name: string }[]; game: Game };
-type Session = { room: Room; self: string };
+type Room = { id: string; players: Player[]; game: Game };
+type Session = { room: Room; self: string; watching?: string };
 type Line = { name: string; text: string };
 type PartyEvent = { type: string; id?: string; party: unknown; data?: string };
 type Panel =
   | { kind: 'library' | 'partyInvite' | 'partyLeave' }
-  | { kind: 'publishGame'; fromLibrary?: boolean }
+  | { kind: 'publishGame' }
   | { kind: 'partyRemove'; game: Game }
-  | { kind: 'playGame' | 'joinRoom'; game: Game; id?: string };
+  | { kind: 'playGame' | 'joinRoom' | 'partyWatch'; game: Game; id?: string };
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
 const policy =
@@ -48,16 +50,27 @@ function sendLanguage(port: MessagePort, language: Locale) {
   }
 }
 
+function sendTheme(port: MessagePort, theme: Theme) {
+  const style = getComputedStyle(document.documentElement);
+  const colors = ['canvas', 'surface', 'surface-hover', 'field', 'line', 'control-line', 'ink', 'muted',
+    'accent', 'accent-soft', 'accent-ink', 'accent-hover', 'accent-line', 'accent-raised', 'online-dot',
+    'danger-ink', 'danger-soft', 'panel-shadow', 'backdrop'];
+  port.postMessage({ theme, palette: Object.fromEntries(colors.map(key =>
+    [key, style.getPropertyValue('--' + key).trim()])) });
+}
+
 export function useParty(
   t: Translate,
   locale: Locale,
   changeLanguage: (language: Locale) => void,
+  theme: Theme,
   send: (input: object) => void,
 ) {
   const [session, setSession] = useState<Session>();
   const [active, setActive] = useState(false);
   const [catalog, setCatalog] = useState<Catalog>({ games: [], rooms: [], mine: [] });
   const [panel, setPanel] = useState<Panel>();
+  const [audience, setAudience] = useState<string[]>([]);
   const [lines, setLines] = useState<(Line & { own: boolean })[]>([]);
   const [html, setHTML] = useState('');
   const [notice, setNotice] = useState<MessageKey>();
@@ -78,18 +91,20 @@ export function useParty(
   const backlog = useRef<unknown[]>([]);
   const upload = useRef<Uint8Array | undefined>(undefined);
   const download = useRef<{ bytes: Uint8Array<ArrayBuffer>; offset: number } | undefined>(undefined);
-  const backToAdd = useRef<(() => void) | undefined>(undefined);
   const [fullscreen, setFullscreen] = useState(false);
   const stage = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const invited = useRef('');
   const start = useRef('');
-  const matching = useRef(false);
+  const matching = useRef<'draw' | 'tanks' | undefined>(undefined);
   const room = session?.room;
   useEffect(() => {
     if (port.current) sendLanguage(port.current, locale);
   }, [locale]);
-  const title = (g: Game) => (g.id === 'tanks' ? t('tanks') : g.name);
+  useEffect(() => {
+    if (port.current) sendTheme(port.current, theme);
+  }, [theme]);
+  const title = (g: Game) => (g.id === 'tanks' || g.id === 'draw' ? t(g.id) : g.name);
   useEffect(() => {
     const update = () => setFullscreen(!!stage.current && document.fullscreenElement === stage.current);
     document.addEventListener('fullscreenchange', update);
@@ -102,14 +117,13 @@ export function useParty(
     playing.current = value;
     setActive(value);
   }
-  function quickPlay() {
-    matching.current = true;
+  function quickPlay(game: 'draw' | 'tanks') {
+    matching.current = game;
     send({ type: 'party_list' });
   }
   function reset() {
-    matching.current = false;
+    matching.current = undefined;
     epoch.current++;
-    backToAdd.current = undefined;
     setCatalog({ games: [], rooms: [], mine: [] });
     backlog.current = [];
     port.current?.close();
@@ -122,6 +136,7 @@ export function useParty(
     setProgress(undefined);
     setSession(undefined);
     setHTML('');
+    setAudience([]);
     setLines([]);
     focus(false);
     setPanel(undefined);
@@ -131,24 +146,21 @@ export function useParty(
     setNotice(undefined);
     setPanel(next);
   }
-  function open(which: 'library' | 'publishGame' | 'partyInvite' | 'partyLeave', id = '', back?: () => void) {
-    backToAdd.current = back;
+  function open(which: 'library' | 'partyInvite' | 'partyLeave', id = '') {
     invited.current = id;
     show({ kind: which });
     if (which === 'library') send({ type: 'party_list' });
   }
   function closePanel() {
     invited.current = '';
-    if (panel?.kind === 'partyRemove' || panel?.kind === 'playGame' || panel?.kind === 'joinRoom'
-      || (panel?.kind === 'publishGame' && panel.fromLibrary)) {
+    if (panel?.kind === 'partyRemove' || panel?.kind === 'playGame' || panel?.kind === 'joinRoom' || panel?.kind === 'partyWatch'
+      || panel?.kind === 'publishGame') {
       show({ kind: 'library' });
       return;
     }
     show();
-    backToAdd.current?.();
-    backToAdd.current = undefined;
   }
-  function enter(game: Game, id?: string) {
+  function enter(game: Game, id?: string, watch = false) {
     if (current.current) {
       if (current.current.room.id === id) {
         focus(true);
@@ -156,16 +168,16 @@ export function useParty(
       } else setNotice('partyBusy');
       return;
     }
-    if (!start.current) show({ kind: id ? 'joinRoom' : 'playGame', game, id });
+    if (!start.current) show({ kind: watch ? 'partyWatch' : id ? 'joinRoom' : 'playGame', game, id });
   }
-  function confirmEntry(game: Game, id?: string) {
+  function confirmEntry(game: Game, id?: string, watching?: string) {
     if (start.current || current.current) return;
     start.current = game.hash;
     setNotice('partyLoad');
-    send({ type: id ? 'party_join' : 'party_open', target: id || game.id });
+    send({ type: watching ? 'party_watch' : id ? 'party_join' : 'party_open', target: id || game.id, watching });
   }
   function fail() {
-    matching.current = false;
+    matching.current = undefined;
     start.current = '';
     upload.current = undefined;
     setProgress(undefined);
@@ -185,9 +197,9 @@ export function useParty(
         const list = e.party as Catalog;
         setCatalog(list);
         if (matching.current) {
-          matching.current = false;
-          // The built-in ID is reserved by Host. Uploaded games always require confirmation.
-          const demo = list.games.find((game) => game.id === 'tanks');
+          // Only Host-reserved built-ins can skip the upload confirmation.
+          const demo = list.games.find((game) => game.id === matching.current);
+          matching.current = undefined;
           if (!demo) return fail();
           start.current = demo.hash;
           send({ type: 'party_play', target: demo.id });
@@ -201,8 +213,9 @@ export function useParty(
         const id = invited.current;
         invited.current = '';
         if (id) {
-          const game = list.games.find((g) => g.id === list.rooms.find((r) => r.id === id)?.game);
-          if (game) enter(game, id);
+          const r = list.rooms.find(room => room.id === id);
+          const game = list.games.find(g => g.id === r?.game);
+          if (r && game) enter(game, id, !!r.views && r.count >= r.limit);
           else fail();
         }
         break;
@@ -279,6 +292,17 @@ export function useParty(
           }
         }
         break;
+      case 'party_view': {
+        if (!live?.watching || typeof e.party !== 'string') return;
+        const next = { ...live, watching: e.party };
+        current.current = next;
+        setSession(next);
+        port.current?.postMessage(next);
+        break;
+      }
+      case 'party_audience':
+        if (live) setAudience(e.party as string[]);
+        break;
       case 'party_line': {
         if (!live) return;
         // Room chat carries only the display name. Never mark an ambiguous sender as self.
@@ -306,6 +330,7 @@ export function useParty(
       if (
         port.current !== port1 ||
         !current.current ||
+        current.current.watching ||
         typeof data?.event !== 'string' ||
         performance.now() - last < 10
       )
@@ -319,6 +344,7 @@ export function useParty(
       }
     };
     frame.contentWindow.postMessage('agora-party', '*', [port2]);
+    sendTheme(port1, theme);
     sendLanguage(port1, locale);
     port1.postMessage(current.current);
     for (const item of backlog.current) port1.postMessage(item);
@@ -354,18 +380,35 @@ export function useParty(
     busy: boolean,
     themePicker: ReactNode,
     invite: (id: string, text: string, done: () => void) => void,
+    covered: boolean,
   ) {
+    const joining = panel?.kind === 'joinRoom' || panel?.kind === 'partyWatch'
+      ? catalog.rooms.find(r => r.id === panel.id) : undefined;
     const panelBusy = progress !== undefined || (panel?.kind === 'partyInvite' && busy) || !!start.current;
     return (
       <>
         {room && (
-          <main className="party-stage" ref={stage} hidden={!active}>
+          <main className="party-stage" ref={stage} hidden={!active || covered}>
             <header className="chat-header">
               <RoomAction icon="back" label={t('chats')} className="party-back header-picker-trigger" onClick={() => focus(false)} />
               <span className="avatar"><ActionIcon icon="game" className="hub-icon" /></span>
               <div className="channel-label">
                 <strong>{title(room.game)}</strong>
-                <small>#{room.id.slice(0, 6)} · {t('online', { count: room.players.length })}</small>
+                {session.watching ? (
+                  <label className="party-perspective">
+                    <ActionIcon icon="watch" />
+                    <span>{t('partyWatch')}</span>
+                    <select aria-label={t('partyView')} value={session.watching}
+                      onChange={e => send({ type: 'party_watch', target: room.id, watching: e.target.value })}>
+                      <Views players={room.players} />
+                    </select>
+                  </label>
+                ) : audience.length ? (
+                  <small className="party-audience" role="status" title={audience.join(', ')}>
+                    <ActionIcon icon="watch" />
+                    {t('partyWatching', { name: audience[0], count: audience.length })}
+                  </small>
+                ) : <small>#{room.id.slice(0, 6)} · {t('online', { count: room.players.length })}</small>}
               </div>
               <div className="header-actions">
                 <RoomAction icon="invite" label={t('partyInvite')} onClick={() => open('partyInvite')} />
@@ -403,6 +446,7 @@ export function useParty(
                       </li>
                     ))}
                   </ul>
+                  {audience.length > 0 && <p className="party-viewers">{t('partyWatch')} · {audience.join(', ')}</p>}
                 </section>
                 <div className="party-log" ref={log} role="log" aria-label={t('partyChat')}>
                   {lines.map((line, i) => (
@@ -411,7 +455,8 @@ export function useParty(
                     </p>
                   ))}
                 </div>
-                <RoomComposer key={room.id} t={t} onSend={text => send({ type: 'party_chat', target: room.id, text })} />
+                {session.watching ? <p className="party-readonly muted">{t('partyReadOnly')}</p> :
+                  <RoomComposer key={room.id} t={t} onSend={text => send({ type: 'party_chat', target: room.id, text })} />}
               </aside>
             </div>
           </main>
@@ -424,7 +469,7 @@ export function useParty(
                 <section>
                   <div className="channel-tools">
                     <h3>{t('library')}</h3>
-                    <ChannelAction icon="upload" label={t('publishGame')} onClick={() => show({ kind: 'publishGame', fromLibrary: true })} />
+                    <ChannelAction icon="upload" label={t('publishGame')} onClick={() => show({ kind: 'publishGame' })} />
                   </div>
                   <ul className="members">
                     {catalog.games.map(game => (
@@ -464,6 +509,8 @@ export function useParty(
                             <small>#{r.id.slice(0, 6)}</small>
                           </div>
                           <span className="count">{r.count}/{r.limit}</span>
+                          {r.views && game && !currentRoom &&
+                            <ChannelAction icon="watch" label={t('partyWatch')} onClick={() => enter(game, r.id, true)} />}
                           <ChannelAction icon="join" label={t(currentRoom ? 'partyBack' : full ? 'partyRoomFull' : 'joinRoom')}
                             disabled={full || (!game && !currentRoom)} onClick={() => {
                               const target = currentRoom ? room.game : game;
@@ -490,12 +537,30 @@ export function useParty(
                 ))}
               </ul>
             )}
-            {(panel.kind === 'playGame' || panel.kind === 'joinRoom') && (
+            {(panel.kind === 'playGame' || panel.kind === 'joinRoom' || panel.kind === 'partyWatch') && (
               <div className="dialog-stack">
                 <strong>{title(panel.game)}</strong>
                 <p className="share-warning">{t('partyTrust', { author: panel.game.author })}</p>
                 <small>SHA-256 <code className="copyable">{panel.game.hash}</code></small>
-                <button className="primary" disabled={panelBusy} onClick={() => confirmEntry(panel.game, panel.id)}>{t(panel.kind)}</button>
+                {panel.kind === 'partyWatch' && joining?.views ? (
+                  <form onSubmit={e => {
+                    e.preventDefault();
+                    confirmEntry(panel.game, panel.id, String(new FormData(e.currentTarget).get('watching')));
+                  }}>
+                    <label>{t('partyView')}
+                      <select name="watching" required><Views players={joining.views} /></select>
+                    </label>
+                    <small>{t('partyReadOnly')}</small>
+                    <button className="primary" disabled={panelBusy}>{t('partyWatch')}</button>
+                  </form>
+                ) : (
+                  <>
+                    <button className="primary" disabled={panelBusy || !!joining && joining.count >= joining.limit}
+                      onClick={() => confirmEntry(panel.game, panel.id)}>{t(panel.kind)}</button>
+                    {joining?.views && <button disabled={panelBusy}
+                      onClick={() => enter(panel.game, panel.id, true)}>{t('partyWatch')}</button>}
+                  </>
+                )}
               </div>
             )}
             {panel.kind === 'partyRemove' && (
@@ -532,6 +597,10 @@ export function useParty(
     );
   }
   return { active, playing, room, focus, open, quickPlay, reset, receive, view, title };
+}
+
+function Views({ players }: { players: Player[] }) {
+  return <>{players.map((p, i) => <option key={p.id} value={p.id}>{i + 1} · {p.name}</option>)}</>;
 }
 
 function RoomComposer({ t, onSend }: { t: Translate; onSend(text: string): void }) {

@@ -3,10 +3,10 @@
 <meta charset="utf-8">
 <title>大家一起数</title>
 <style>
-  body { display:grid; min-height:100vh; place-content:center; margin:0; background:#13243a; color:white; font:20px system-ui; text-align:center }
+  body { display:grid; min-height:100vh; place-content:center; margin:0; background:var(--canvas, #13243a); color:var(--ink, white); font:20px system-ui; text-align:center }
   :lang(ccXH) h1 {font-family:Cglish,system-ui}
   output { font:bold 80px monospace; margin:20px }
-  button { border:0; border-radius:12px; background:#6ce6ba; padding:12px; font:inherit }
+  button { border:0; border-radius:12px; color:white; background:var(--accent, #2766cf); padding:12px; font:inherit }
 </style>
 <h1>大家一起数</h1>
 <output>0</output>
@@ -31,7 +31,7 @@
   client.on('count', n => { document.querySelector('output').value = n });
   client.ready().then(() => {
     renderTitle();
-    button.disabled = false;
+    button.disabled = client.isSpectator;
     button.onclick = () => client.send('increment');
   });
 </script>

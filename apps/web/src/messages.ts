@@ -9,6 +9,16 @@ export type Unread = { count: number; mentioned: boolean };
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+// Only collapse the byline when both messages have the same visible identity.
+export function continuesGroup(previous: ChatEntry | undefined, message: Message): boolean {
+  if (previous?.type !== 'message' || previous.sender.id !== message.sender.id ||
+      previous.sender_role !== message.sender_role || previous.sender_title?.text !== message.sender_title?.text ||
+      previous.sender_title?.color !== message.sender_title?.color || previous.channel !== message.channel ||
+      message.queued || message.reply_to || message.mentions?.some(mention => mention.id === allMentionID)) return false;
+  const elapsed = Date.parse(message.time) - Date.parse(previous.time);
+  return elapsed >= 0 && elapsed < 5 * 60_000;
+}
+
 export function quoteMessage(message: Message): Quote {
   const line = message.text?.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim() || message.attachment?.name || message.shared_channel?.name || '';
   let count = 0;

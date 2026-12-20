@@ -1,6 +1,8 @@
 (() => {
   const handlers = new Map();
-  let language,
+  let theme,
+    themeStyle,
+    language,
     cglish,
     port,
     session,
@@ -14,6 +16,9 @@
   }
   const client = {
     ready: () => ready,
+    get theme() {
+      return theme;
+    },
     get language() {
       return language;
     },
@@ -29,13 +34,16 @@
       return key;
     },
     get self() {
-      return session?.room.players.find((p) => p.id === session.self);
+      return session?.room.players.find((p) => p.id === (session.watching || session.self));
     },
     get players() {
       return session?.room.players || [];
     },
     get room() {
       return session?.room;
+    },
+    get isSpectator() {
+      return !!session?.watching;
     },
     get isHost() {
       return !!session && session.self === this.players[0].id;
@@ -50,7 +58,7 @@
       handlers.get(event)?.delete(fn);
     },
     send(event, data) {
-      port?.postMessage({ event, data });
+      if (!client.isSpectator) port?.postMessage({ event, data });
     },
   };
   window.AgoraParty = { client };
@@ -59,7 +67,22 @@
     removeEventListener('message', init);
     port = e.ports[0];
     port.onmessage = ({ data }) => {
-      if (data.language) {
+      if (data.theme) {
+        const previous = theme;
+        theme = Object.freeze(data.theme);
+        const root = document.documentElement;
+        root.dataset.theme = theme.mode;
+        root.dataset.accent = theme.accent;
+        // Keep the game's own custom properties higher in the cascade.
+        if (!themeStyle) {
+          themeStyle = document.createElement('style');
+          document.head.prepend(themeStyle);
+        }
+        const tokens = Object.entries(data.palette).map(([key, value]) => '--' + key + ':' + value);
+        themeStyle.textContent = ':where(:root){color-scheme:' + theme.mode + ';' + tokens.join(';') + '}';
+        if (previous && (previous.mode !== theme.mode || previous.accent !== theme.accent))
+          emit('themechange', theme);
+      } else if (data.language) {
         const previous = language;
         language = data.language;
         document.documentElement.lang = language;
@@ -70,14 +93,18 @@
           document.fonts.add(cglish);
         }
       } else if (data.room) {
-        const old = client.players;
+        const old = client.players, previous = session?.watching;
         session = data;
         resolve();
+        if (previous && previous !== session.watching) emit('viewchange', client.self);
         for (const p of old) if (!client.players.some((q) => q.id === p.id)) emit('leave', p);
         for (const p of client.players) if (!old.some((q) => q.id === p.id)) emit('join', p);
       } else {
         offset = data.now - Date.now();
-        for (const p of data.packets) if (p.event !== 'languagechange') emit(p.event, p.data);
+        for (const p of data.packets) {
+          if (p.view && p.target !== client.self?.id) continue;
+          if (!['languagechange', 'themechange', 'viewchange'].includes(p.event)) emit(p.event, p.data);
+        }
       }
     };
   }

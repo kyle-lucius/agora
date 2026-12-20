@@ -1,6 +1,7 @@
+import { ActionIcon, type IconName } from './action-icon';
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 
-export type MenuAction = { label: string; run(): void; disabled?: boolean; danger?: boolean };
+export type MenuAction = { label: string; icon?: IconName; hint?: string; run(): void; disabled?: boolean; danger?: boolean };
 export type Menu = { x: number; y: number; anchor: HTMLElement; actions: MenuAction[] };
 export type OpenMenu = (event: MouseEvent, actions: MenuAction[]) => void;
 
@@ -53,7 +54,10 @@ export function ContextMenu({ menu, close }: { menu: Menu; close(): void }) {
   return <div ref={ref} className="context-menu" role="menu" tabIndex={-1} popover="manual" onKeyDown={keyDown}
     onContextMenu={event => event.preventDefault()}>
     {menu.actions.map(action => <button key={action.label} type="button" role="menuitem" tabIndex={-1}
-      disabled={action.disabled} className={action.danger ? 'danger-text' : undefined}
-      onClick={() => { close(); action.run(); }}>{action.label}</button>)}
+      title={action.hint} disabled={action.disabled} className={action.icon === 'close' ? 'close-action' : action.danger ? 'danger-text' : undefined}
+      onClick={() => { close(); action.run(); }}>
+      {action.icon && <ActionIcon icon={action.icon} className={action.icon === 'transfer_owner' ? 'crown' : undefined} />}
+      {action.label}
+    </button>)}
   </div>;
 }

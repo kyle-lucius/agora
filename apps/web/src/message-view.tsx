@@ -1,3 +1,4 @@
+import { PersonalAvatar } from './avatar';
 import { ActionIcon } from './action-icon';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import {
@@ -139,10 +140,10 @@ function positionReactionTooltip(event: { currentTarget: HTMLElement }) {
   pill.style.setProperty('--reaction-tooltip-space', `${Math.max(above, below) - 4}px`);
 }
 
-export function MessageBubble({ message, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled, openMenu, userActions,
+export function MessageBubble({ message, grouped, self, locale, t, onReply, onReact, onJump, busy, reactionsDisabled, openMenu, userActions,
   sharedChannelJoined, onOpenSharedChannel, children }: {
   children?: ReactNode;
-  message: CachedMessage; self: string; locale: Locale; t: Translate;
+  grouped: boolean; message: CachedMessage; self: string; locale: Locale; t: Translate;
   onReply(): void; onReact(emoji: ReactionEmoji, active: boolean): void; onJump?: () => void;
   busy: boolean; reactionsDisabled: boolean;
   sharedChannelJoined: boolean; onOpenSharedChannel?: () => void;
@@ -162,11 +163,14 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
     onReact(emoji, active);
   }
   return <article id={`message-${message.id}`}
-    tabIndex={-1} className={`message-item ${ownMessage ? 'own' : ''}`}
+    tabIndex={-1} className={`message-item${ownMessage ? ' own' : ''}${grouped ? ' grouped' : ''}`}
     onContextMenu={event => openMenu(event, [
       { label: t('reply'), disabled: busy, run: onReply },
       { label: t('addReaction'), disabled, run: () => reactionButton.current?.click() },
     ])}>
+    {!grouped && <span className="message-avatar" onContextMenu={ownMessage ? undefined : event => openMenu(event, userActions(message.sender.id))}>
+      <PersonalAvatar member={message.sender} />
+    </span>}
     <div className={mentionsAll ? 'bubble mentions-all' : 'bubble'}>
       <div className="bubble-header">
         <div className={`sender${role ? ' sender-' + role : ''}`}>
@@ -177,6 +181,12 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
             <span className="sender-name copyable" onContextMenu={ownMessage ? undefined : event => openMenu(event, userActions(message.sender.id))}>
               {message.sender.name}</span>
           </span>{' '}<small className="copyable">{message.sender.word}</small>
+        </div>
+        <div className="message-meta">
+          {message.queued && <small>{t('directQueued')}</small>}
+          <time dateTime={message.time}><span className="copyable">
+            {new Date(message.time).toLocaleTimeString(locale === 'ccXH' ? 'zh-CN' : locale, { hour: '2-digit', minute: '2-digit' })}
+          </span></time>
         </div>
         <div className="bubble-actions">
           <button type="button" className="bubble-reply" aria-label={replyLabel} title={replyLabel} onClick={onReply} disabled={busy}>
@@ -215,12 +225,6 @@ export function MessageBubble({ message, self, locale, t, onReply, onReact, onJu
         </button>
       </div>}
       {children}
-      <div className="message-meta">
-        {message.queued && <small>{t('directQueued')}</small>}
-        <time dateTime={message.time}><span className="copyable">
-          {new Date(message.time).toLocaleTimeString(locale === 'ccXH' ? 'zh-CN' : locale, { hour: '2-digit', minute: '2-digit' })}
-        </span></time>
-      </div>
     </div>
     <MessageReactions message={message} ownMessage={ownMessage} t={t} choose={choose} disabled={disabled} />
   </article>;

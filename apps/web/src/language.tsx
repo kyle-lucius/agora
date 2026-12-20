@@ -11,7 +11,7 @@ function savedLocale(): Locale {
   }
 }
 
-export function useLanguage(page: 'joinChat' | 'downloadHost', unread = 0) {
+export function useLanguage(page: 'joinChat' | 'downloadHost', unread = 0, toolbox = false) {
   const [locale, setLocale] = useState(savedLocale);
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -19,8 +19,8 @@ export function useLanguage(page: 'joinChat' | 'downloadHost', unread = 0) {
   }, [locale]);
   useEffect(() => {
     const pageTitle = translate(locale, page);
-    document.title = (unread ? `(${unread}) ` : '') + 'Agora' + (pageTitle && ' · ' + pageTitle);
-  }, [locale, page, unread]);
+    document.title = (unread ? `(${unread}) ` : '') + (toolbox ? `Agora · ${translate(locale, 'toolbox')}` : 'Agora' + (pageTitle && ' · ' + pageTitle));
+  }, [locale, page, unread, toolbox]);
   return {
     locale, setLocale,
     t: (key: MessageKey, values?: Record<string, string | number>) => translate(locale, key, values),

@@ -6,7 +6,7 @@ the sibling `agora-host` project. Its Windows and Linux executables are under
 
 ## Build and publish
 
-Agora uses `MAJ.MIN` release versions. The current release is `2.0`.
+Agora uses `MAJ.MIN` release versions. The current build is `2.3`.
 The web UI reads the first two components of the npm version in
 `package.json` at build time. npm metadata keeps a patch component. Keep the
 web version and the Host version in sync when refreshing the download
@@ -41,6 +41,10 @@ temporary loopback test. Set `AGORA_HOST_BINARY` to test a specific executable.
 
 ## Channels
 
+Use the left rail to switch the sidebar between Channels, Private chat and
+Agora Party. The open conversation stays visible until you pick a chat or
+room. The plus button opens the discovery window for the selected section.
+
 Anyone can share a channel without a password from its sidebar menu. Only
 channel owners and admins can share password-protected channels, after confirming
 the warning. The invitation goes to the open chat and lets recipients join without
@@ -48,18 +52,27 @@ a password. It expires
 when its message leaves the Host’s live message window, the channel closes, or
 its password changes. Channel bans still apply.
 
-Agora uses channel protocol 14. Before login, the web client checks the Host
+Right-click a name in the current channel or direct chat to compose a private
+sticker prank. Layer up to five emoji, drag to position, resize or rotate, and
+add a short caption. The recipient can dismiss the overlay with Escape, click
+to close, or mute pranks from the sender until disconnect. It closes after six
+seconds and does not appear in chat history. A focused, visible tab requests
+fullscreen on receipt. If the browser denies automatic entry, the overlay
+offers a fullscreen button. Closing the overlay only exits fullscreen when
+the overlay itself entered it.
+
+Agora uses channel protocol 15. Before login, the web client checks the Host
 version over the encrypted connection and requires a Host at least as new
 as the web build.
 Build and run the sibling Host source for local development. Agora Hub stays
 subscribed throughout the connection. The sidebar lists subscribed channels.
-Open channel discovery from the add button to browse public channels or include
-private channels. Switching between subscriptions leaves membership intact.
+Choose **Channels → +** to find or create a channel. Enable **Show private channels**
+to include password-protected channels. Switching between subscriptions leaves membership intact.
 Skirmish is a permanent public channel without an owner. Every member can
 set or remove titles and kick other members in Skirmish. Anyone who leaves
-or is kicked can rejoin from Discover.
+or is kicked can rejoin from **Discover channels**.
 
-The Users tab in Discover lists online users and can also show up to 96
+**Private chat → +** lists online users and can also show up to 96
 recently disconnected identities from the current Host session. Selecting someone immediately
 opens a private chat in your sidebar. The other person sees the entry after
 the first message arrives. Messages and attachments sent to a disconnected
@@ -72,10 +85,12 @@ subscription order when the owner leaves, and a departure that reduces a
 channel to one member dissolves it. Changing a password can preserve existing
 subscriptions or require everyone except the owner to subscribe again. The
 browser keeps a bounded live message list per subscription in page memory.
-The owner can transfer control from the members dialog or mute a member for
+Right-click a member in the right sidebar for the actions available to your
+role. Drag its divider to resize it or drag to the right edge to hide it.
+Use the arrow on the right to reopen the sidebar.
+The owner can transfer control or mute a member for
 1, 5, 15, or 60 minutes. Mutes expire automatically or can be lifted early.
-The owner and admins can set or remove a member's colored title badge in the
-members dialog. Admins can edit their own titles and other members' titles
+The owner and admins can set or remove a member's colored title badge. Admins can edit their own titles and other members' titles
 except the owner's. A title belongs to that channel subscription. New messages
 carry the title assigned at send time.
 
@@ -120,6 +135,24 @@ and GIF images within the preview size limits can be viewed in the chat.
 Attachments are held in memory by the recipient’s tab and, while waiting for
 offline delivery, by the Host.
 
+## Agora Toolbox
+
+After signing in, select Toolbox in the left rail. Use the plus button above
+the sidebar to open a Calculator, Stopwatch or Countdown. The sidebar lists
+up to nine independent tool instances. Select an instance to show it in the
+main pane, drag to reorder, or right-click to rename or close it. Select a
+channel, direct conversation or party to switch back. The calculator also accepts keyboard input.
+
+Tools run locally without a desktop client or browser extension. Stopwatches
+and countdowns keep time while you chat. A countdown that finishes in
+another view shows a clickable in-page reminder. Browsers can delay reminders
+while the page is suspended. Closing a tool discards its state. Disconnecting
+from the Host clears every instance.
+
+Private messages, mentions, pokes and pranks trigger in-page notifications
+while using tools. Only viewing the chat clears its unread count. Pranks
+are never played back after returning. See [ROADMAP.md](ROADMAP.md).
+
 ## Agora Party
 
 Run `npm run party` after `npm ci` on Linux or Windows x64. The launcher
@@ -127,11 +160,52 @@ starts the bundled Host on 127.0.0.1:6766 and Vite on 127.0.0.1:5173.
 Open [Quick Play](http://127.0.0.1:5173/agora/?play) to join the first
 available Maze Duel room or create one. Open the link again in a second
 window to play together. [Game library](http://127.0.0.1:5173/agora/?play=library)
-opens the upload and room browser. Both links generate a temporary identity
+opens the upload and room browser. These links generate a temporary identity
 per page load and verify the local child Host fingerprint. For a persistent
 identity, use the normal login at /agora/. Ctrl+C stops both services.
 
-Use **Add a space → Agora Party** to open Maze Duel or join a public room.
+Use **Agora Party → +** to create or join a room. The upload icon in the game library opens the publishing form.
+
+### Spectators
+
+In [the game library](http://127.0.0.1:5173/agora/?play=library), use the eye
+beside a live room, choose a player, and confirm. Use the selector in the
+room header to change perspective without reloading. The player sees the
+audience in the header and sidebar. Spectators see the selected game view
+and room chat, but cannot send game input or room chat. Up to eight
+spectators can watch a multiplayer room even when all player seats are
+taken. If the selected player leaves, the view follows the remaining host.
+When the last player leaves the room closes.
+
+The viewer renders shared game state locally. Maze Duel highlights the
+selected vehicle on the common map. In Sketch & Guess the artist's view
+includes choices and the answer. Guesser views show hints and progress.
+No screen capture, private practice drawing or unsent text is shared.
+
+### Sketch & Guess
+
+Open [Sketch & Guess](http://127.0.0.1:5173/agora/?play=draw) in two to
+eight windows. The host can choose 1–3 rounds and 45, 60 or 90 seconds per
+drawing. Use Free draw to try the tools privately while waiting.
+
+The host chooses a word pack. Mixed offers one Minecraft item and two
+everyday terms. Minecraft items, Random words and Classic each draw three
+options from one source. Each card names its category. The built-in game
+requests small batches from the Host, which handles the Internet requests.
+Only selected terms are sent to players entitled to see them. The 125
+classic prompts live in ten small web files under `party/words/`. Publish
+these along with the web app. Local Quick Play serves them through Vite.
+
+Each player draws once per round. The artist picks one of three prompts.
+Other players type guesses below the canvas. Room chat is separate. Word
+length appears halfway through and the initial appears in the last quarter.
+A correct guess earns 60–100 points, with 40 for the artist per solve.
+New arrivals can guess immediately and take the next available drawing
+slot at the end of the round. The local match gallery replays drawings
+seen during the match. Starting a new match clears it.
+
+### Maze Duel
+
 A single browser can host two keyboard players. Red uses WASD and Space,
 green uses the arrow keys and M. With two connected browsers each player
 can use either set of keys or touch controls. Joining or leaving starts a

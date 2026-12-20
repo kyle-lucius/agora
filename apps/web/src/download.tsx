@@ -66,6 +66,11 @@ function Downloads() {
             </a>
           </section>)}
         </div>
+        <div className="launch-notes">
+          <p>{t('customListen', { option: '--listen 0.0.0.0:9000' })}</p>
+          <p>{t('inviteInstructions')}</p>
+          <p>{t('keepHostOpen')}</p>
+        </div>
       </section>
       <section className="instructions">
         <h2>{t('startHost')}</h2>
@@ -81,11 +86,6 @@ function Downloads() {
             <p>{t('linuxLaunch')}</p>
             <pre><code>{`chmod +x ${downloads[1].file}\n./${downloads[1].file}`}</code></pre>
           </div>
-        </div>
-        <div className="launch-notes">
-          <p>{t('customListen', { option: '--listen 0.0.0.0:9000' })}</p>
-          <p>{t('inviteInstructions')}</p>
-          <p>{t('keepHostOpen')}</p>
         </div>
       </section>
     </main>
